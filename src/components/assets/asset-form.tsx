@@ -16,11 +16,21 @@ import {
 import type { Asset, Customer, Location } from '@/lib/database.types'
 import type { AssetFormState } from '@/lib/actions/assets'
 
+export type TechnicianOption = {
+  id: string
+  full_name: string | null
+}
+
+type AssetWithCustody = Partial<Asset> & {
+  assigned_technician_id?: string | null
+}
+
 interface Props {
   action: (prev: AssetFormState, data: FormData) => Promise<AssetFormState>
-  defaultValues?: Partial<Asset>
+  defaultValues?: AssetWithCustody
   customers: Pick<Customer, 'id' | 'name'>[]
   locations: Pick<Location, 'id' | 'name' | 'customer_id'>[]
+  technicians?: TechnicianOption[]
   submitLabel?: string
 }
 
@@ -37,7 +47,14 @@ const STATUS_LABELS = {
   decommissioned: 'Dado de Baja',
 }
 
-export function AssetForm({ action, defaultValues, customers, locations, submitLabel = 'Guardar' }: Props) {
+export function AssetForm({
+  action,
+  defaultValues,
+  customers,
+  locations,
+  technicians = [],
+  submitLabel = 'Guardar',
+}: Props) {
   const router = useRouter()
   const [state, formAction, pending] = useActionState(action, {})
 
@@ -60,16 +77,25 @@ export function AssetForm({ action, defaultValues, customers, locations, submitL
             </SelectTrigger>
             <SelectContent>
               {Object.entries(ASSET_TYPE_LABELS).map(([v, l]) => (
-                <SelectItem key={v} value={v}>{l}</SelectItem>
+                <SelectItem key={v} value={v}>
+                  {l}
+                </SelectItem>
               ))}
             </SelectContent>
           </Select>
-          {state.errors?.asset_type && <p className="text-xs text-destructive">{state.errors.asset_type[0]}</p>}
+          {state.errors?.asset_type && (
+            <p className="text-xs text-destructive">{state.errors.asset_type[0]}</p>
+          )}
         </div>
 
         <div className="grid gap-1.5">
           <Label htmlFor="tag">Tag / Código *</Label>
-          <Input name="tag" id="tag" defaultValue={defaultValues?.tag} placeholder="TK-CALI-001" />
+          <Input
+            name="tag"
+            id="tag"
+            defaultValue={defaultValues?.tag}
+            placeholder="TK-CALI-001"
+          />
           {state.errors?.tag && <p className="text-xs text-destructive">{state.errors.tag[0]}</p>}
         </div>
       </div>
@@ -83,11 +109,15 @@ export function AssetForm({ action, defaultValues, customers, locations, submitL
             </SelectTrigger>
             <SelectContent>
               {customers.map((c) => (
-                <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                <SelectItem key={c.id} value={c.id}>
+                  {c.name}
+                </SelectItem>
               ))}
             </SelectContent>
           </Select>
-          {state.errors?.customer_id && <p className="text-xs text-destructive">{state.errors.customer_id[0]}</p>}
+          {state.errors?.customer_id && (
+            <p className="text-xs text-destructive">{state.errors.customer_id[0]}</p>
+          )}
         </div>
 
         <div className="grid gap-1.5">
@@ -99,7 +129,9 @@ export function AssetForm({ action, defaultValues, customers, locations, submitL
             <SelectContent>
               <SelectItem value="">Sin sede</SelectItem>
               {locations.map((l) => (
-                <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>
+                <SelectItem key={l.id} value={l.id}>
+                  {l.name}
+                </SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -108,8 +140,23 @@ export function AssetForm({ action, defaultValues, customers, locations, submitL
 
       <div className="grid grid-cols-2 gap-4">
         <div className="grid gap-1.5">
-          <Label htmlFor="serial_number">Número de Serie</Label>
-          <Input name="serial_number" id="serial_number" defaultValue={defaultValues?.serial_number ?? ''} placeholder="SN-TS-001" />
+          <Label>Custodia / Asignación</Label>
+          <Select
+            name="assigned_technician_id"
+            defaultValue={defaultValues?.assigned_technician_id ?? ''}
+          >
+            <SelectTrigger>
+              <SelectValue placeholder="Empresa / Bodega" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="">Empresa / Bodega (sin asignar)</SelectItem>
+              {technicians.map((t) => (
+                <SelectItem key={t.id} value={t.id}>
+                  Técnico: {t.full_name || 'Sin nombre'}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         <div className="grid gap-1.5">
@@ -120,42 +167,90 @@ export function AssetForm({ action, defaultValues, customers, locations, submitL
             </SelectTrigger>
             <SelectContent>
               {Object.entries(STATUS_LABELS).map(([v, l]) => (
-                <SelectItem key={v} value={v}>{l}</SelectItem>
+                <SelectItem key={v} value={v}>
+                  {l}
+                </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-2 gap-4">
+        <div className="grid gap-1.5">
+          <Label htmlFor="serial_number">Número de Serie</Label>
+          <Input
+            name="serial_number"
+            id="serial_number"
+            defaultValue={defaultValues?.serial_number ?? ''}
+            placeholder="SN-TS-001"
+          />
+        </div>
+
+        <div className="grid gap-1.5">
+          <Label htmlFor="install_date">Fecha Instalación</Label>
+          <Input
+            name="install_date"
+            id="install_date"
+            type="date"
+            defaultValue={defaultValues?.install_date ?? ''}
+          />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4">
         <div className="grid gap-1.5">
           <Label htmlFor="capacity_value">Capacidad</Label>
-          <Input name="capacity_value" id="capacity_value" type="number" step="0.001" defaultValue={defaultValues?.capacity_value ?? ''} placeholder="500" />
+          <Input
+            name="capacity_value"
+            id="capacity_value"
+            type="number"
+            step="0.001"
+            defaultValue={defaultValues?.capacity_value ?? ''}
+            placeholder="500"
+          />
         </div>
         <div className="grid gap-1.5">
           <Label htmlFor="capacity_unit">Unidad</Label>
-          <Input name="capacity_unit" id="capacity_unit" defaultValue={defaultValues?.capacity_unit ?? ''} placeholder="galones" />
-        </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="install_date">Fecha Instalación</Label>
-          <Input name="install_date" id="install_date" type="date" defaultValue={defaultValues?.install_date ?? ''} />
+          <Input
+            name="capacity_unit"
+            id="capacity_unit"
+            defaultValue={defaultValues?.capacity_unit ?? ''}
+            placeholder="galones"
+          />
         </div>
       </div>
 
       <div className="grid grid-cols-2 gap-4">
         <div className="grid gap-1.5">
           <Label htmlFor="manufacturer">Fabricante</Label>
-          <Input name="manufacturer" id="manufacturer" defaultValue={defaultValues?.manufacturer ?? ''} placeholder="INDUVAC" />
+          <Input
+            name="manufacturer"
+            id="manufacturer"
+            defaultValue={defaultValues?.manufacturer ?? ''}
+            placeholder="INDUVAC"
+          />
         </div>
         <div className="grid gap-1.5">
           <Label htmlFor="manufacture_date">Fecha Fabricación</Label>
-          <Input name="manufacture_date" id="manufacture_date" type="date" defaultValue={defaultValues?.manufacture_date ?? ''} />
+          <Input
+            name="manufacture_date"
+            id="manufacture_date"
+            type="date"
+            defaultValue={defaultValues?.manufacture_date ?? ''}
+          />
         </div>
       </div>
 
       <div className="grid gap-1.5">
         <Label htmlFor="notes">Notas</Label>
-        <Textarea name="notes" id="notes" rows={3} defaultValue={defaultValues?.notes ?? ''} placeholder="Observaciones adicionales" />
+        <Textarea
+          name="notes"
+          id="notes"
+          rows={3}
+          defaultValue={defaultValues?.notes ?? ''}
+          placeholder="Observaciones adicionales"
+        />
       </div>
 
       <div className="flex gap-3">

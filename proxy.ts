@@ -47,7 +47,7 @@ export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
 
   // Unauthenticated → redirect to login, preserving the intended destination.
-  if (!user && pathname.startsWith('/admin')) {
+  if (!user && (pathname.startsWith('/admin') || pathname.startsWith('/portal'))) {
     const loginUrl = new URL('/login', request.url)
     loginUrl.searchParams.set('redirectTo', pathname)
     return NextResponse.redirect(loginUrl)
@@ -56,6 +56,14 @@ export async function proxy(request: NextRequest) {
   // Already authenticated → skip the login page.
   if (user && pathname === '/login') {
     return NextResponse.redirect(new URL('/admin', request.url))
+  }
+
+  // Los clientes solo pueden entrar a /portal (modo espectador).
+  if (user && pathname.startsWith('/admin')) {
+    const { data } = await supabase.from('profiles').select('role').eq('id', user.id).single()
+    if (data?.role === 'client') {
+      return NextResponse.redirect(new URL('/portal', request.url))
+    }
   }
 
   return supabaseResponse

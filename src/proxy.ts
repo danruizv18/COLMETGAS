@@ -1,11 +1,14 @@
 import { createServerClient } from '@supabase/ssr'
-import { NextResponse } from 'next/server'
-import type { NextRequest } from 'next/server'
+import { NextResponse, type NextRequest } from 'next/server'
+
+const ROLE_HOME: Record<string, string> = {
+  engineer: '/engineer',
+  admin: '/admin',
+  technician: '/staff',
+  client: '/portal',
+}
 
 export async function proxy(request: NextRequest) {
-  // supabaseResponse must be returned so that session cookies are forwarded.
-  // Do not create a plain NextResponse.next() and return it instead — that
-  // drops any Set-Cookie headers Supabase needs to refresh the session.
   let supabaseResponse = NextResponse.next({ request })
 
   const supabase = createServerClient(
@@ -20,31 +23,61 @@ export async function proxy(request: NextRequest) {
           cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
           supabaseResponse = NextResponse.next({ request })
           cookiesToSet.forEach(({ name, value, options }) =>
-            supabaseResponse.cookies.set(name, value, options)
+            supabaseResponse.cookies.set(name, value, options),
           )
         },
       },
     },
   )
 
-  // getUser() validates the JWT on every request. Do not use getSession() here
-  // — it reads from the cookie without server-side validation.
   const {
     data: { user },
   } = await supabase.auth.getUser()
 
   const { pathname } = request.nextUrl
+  const isProtected =
+    pathname.startsWith('/admin') ||
+    pathname.startsWith('/engineer') ||
+    pathname.startsWith('/staff') ||
+    pathname.startsWith('/portal')
 
-  if (pathname.startsWith('/admin') && !user) {
-    const url = request.nextUrl.clone()
-    url.pathname = '/login'
-    return NextResponse.redirect(url)
+  if (!user && isProtected) {
+    const loginUrl = new URL('/login', request.url)
+    loginUrl.searchParams.set('redirectTo', pathname)
+    return NextResponse.redirect(loginUrl)
   }
 
-  if (pathname === '/login' && user) {
-    const url = request.nextUrl.clone()
-    url.pathname = '/admin'
-    return NextResponse.redirect(url)
+  if (!user) return supabaseResponse
+
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('role')
+    .eq('id', user.id)
+    .single()
+
+  const role = profile?.role ?? 'client'
+  const home = ROLE_HOME[role] ?? '/portal'
+
+  if (pathname === '/login') {
+    return NextResponse.redirect(new URL(home, request.url))
+  }
+
+  // engineer tiene mando total sobre rutas internas; admin entra a /admin y /engineer;
+  // technician solo a /staff; client solo a /portal.
+  if (pathname.startsWith('/admin') && !['admin', 'engineer'].includes(role)) {
+    return NextResponse.redirect(new URL(home, request.url))
+  }
+
+  if (pathname.startsWith('/engineer') && !['admin', 'engineer'].includes(role)) {
+    return NextResponse.redirect(new URL(home, request.url))
+  }
+
+  if (pathname.startsWith('/staff') && !['admin', 'engineer', 'technician'].includes(role)) {
+    return NextResponse.redirect(new URL(home, request.url))
+  }
+
+  if (pathname.startsWith('/portal') && role !== 'client') {
+    return NextResponse.redirect(new URL(home, request.url))
   }
 
   return supabaseResponse
@@ -52,7 +85,6 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // Run on everything except Next.js internals and static assets
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!_next/static|_next/image|favicon\\.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
   ],
 }

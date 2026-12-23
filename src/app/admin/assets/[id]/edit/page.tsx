@@ -12,11 +12,13 @@ export default async function EditAssetPage({
   const { id } = await params
   const supabase = await createClient()
 
-  const { data: asset } = await supabase.from('assets').select('*').eq('id', id).single()
-  const [{ data: customers }, { data: locations }] = await Promise.all([
-    supabase.from('customers').select('id, name').order('name'),
-    supabase.from('locations').select('id, name, customer_id').order('name'),
-  ])
+  const [{ data: asset }, { data: customers }, { data: locations }, { data: technicians }] =
+    await Promise.all([
+      supabase.from('assets').select('*').eq('id', id).single(),
+      supabase.from('customers').select('id, name').order('name'),
+      supabase.from('locations').select('id, name, customer_id').order('name'),
+      supabase.from('profiles').select('id, full_name').eq('role', 'technician').order('full_name'),
+    ])
 
   if (!asset) notFound()
 
@@ -34,6 +36,7 @@ export default async function EditAssetPage({
         defaultValues={typedAsset}
         customers={(customers ?? []) as Pick<Customer, 'id' | 'name'>[]}
         locations={(locations ?? []) as Pick<Location, 'id' | 'name' | 'customer_id'>[]}
+        technicians={(technicians ?? []) as { id: string; full_name: string | null }[]}
         submitLabel="Actualizar Activo"
       />
     </div>

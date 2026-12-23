@@ -3,56 +3,52 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
+  CalendarDays,
   LayoutDashboard,
   Users,
   Package,
   ClipboardList,
-  Wrench,
   HardHat,
   Layers,
-  GitBranch,
   ChevronRight,
   LogOut,
-  ShieldCheck,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { signOut } from '@/lib/actions/auth'
 import type { UserRole } from '@/lib/database.types'
-
-// NOTE: Hiding nav items based on role is UX convenience only.
-// The actual access control is enforced by RLS policies in Postgres.
-// A user who crafts a direct URL to a hidden route will be blocked by the
-// database — not by the absence of a link in the sidebar.
 
 type NavItem = {
   href: string
   label: string
   icon: React.ComponentType<{ className?: string }>
   exact?: boolean
-  // Roles that can see this item. Omit to show for all roles.
-  visibleTo?: UserRole[]
 }
 
-const navItems: NavItem[] = [
-  { href: '/admin',            label: 'Dashboard',          icon: LayoutDashboard, exact: true },
-  { href: '/admin/customers',  label: 'Clientes',            icon: Users },
-  { href: '/admin/assets',     label: 'Activos',             icon: Package },
-  { href: '/admin/work-orders',label: 'Órdenes de Trabajo',  icon: ClipboardList },
-  { href: '/admin/wo-materials', label: 'OT y Materiales',    icon: ClipboardList, visibleTo: ['admin', 'engineer', 'technician'] },
-  { href: '/admin/wo-details',   label: 'Detalles de OT',     icon: GitBranch,    visibleTo: ['admin', 'engineer', 'technician'] },
-  { href: '/admin/client-access', label: 'Acceso Clientes',   icon: Users,        visibleTo: ['admin', 'engineer'] },
-  { href: '/admin/materials',  label: 'Materiales',          icon: Layers,       visibleTo: ['admin', 'engineer', 'technician'] },
-  { href: '/admin/traceability',label: 'Trazabilidad',       icon: GitBranch,    visibleTo: ['admin', 'engineer', 'technician'] },
-  { href: '/admin/personnel',  label: 'Personal',            icon: HardHat,      visibleTo: ['admin', 'engineer', 'technician'] },
-  { href: '/admin/equipment',  label: 'Equipos',             icon: Wrench,       visibleTo: ['admin', 'engineer', 'technician'] },
-  { href: '/admin/users',      label: 'Usuarios',            icon: ShieldCheck,  visibleTo: ['admin'] },
+const ADMIN_NAV: NavItem[] = [
+  { href: '/admin', label: 'Dashboard Admin', icon: LayoutDashboard, exact: true },
+  { href: '/admin/calendar', label: 'Calendario', icon: CalendarDays },
+  { href: '/admin/customers', label: 'Clientes', icon: Users },
+  { href: '/admin/assets', label: 'Activos', icon: Package },
+  { href: '/admin/work-orders', label: 'Órdenes de Trabajo', icon: ClipboardList },
+  { href: '/admin/materials', label: 'Materiales', icon: Layers },
+  { href: '/admin/personnel', label: 'Personal', icon: HardHat },
+]
+
+const STAFF_NAV: NavItem[] = [
+  { href: '/staff', label: 'Mi Portal', icon: LayoutDashboard, exact: true },
+  { href: '/staff#work-orders', label: 'Mis OTs', icon: ClipboardList },
+  { href: '/staff#documents', label: 'Paz y Salvos', icon: HardHat },
+]
+
+const PORTAL_NAV: NavItem[] = [
+  { href: '/portal', label: 'Mis Órdenes', icon: ClipboardList, exact: true },
 ]
 
 const roleLabel: Record<UserRole, string> = {
-  admin:      'Administrador',
-  engineer:   'Ingeniero',
-  technician: 'Técnico',
-  client:     'Cliente',
+  engineer: 'Admin / Ingeniería',
+  admin: 'Empresa · Admin',
+  technician: 'Técnico / Personal',
+  client: 'Cliente',
 }
 
 interface AdminSidebarProps {
@@ -63,23 +59,28 @@ interface AdminSidebarProps {
 export function AdminSidebar({ role, displayName }: AdminSidebarProps) {
   const pathname = usePathname()
 
-  const visibleItems = navItems.filter(
-    ({ visibleTo }) => !visibleTo || visibleTo.includes(role)
-  )
+  const items =
+    role === 'technician'
+      ? STAFF_NAV
+      : role === 'client'
+        ? PORTAL_NAV
+        : ADMIN_NAV
 
   return (
-    <aside className="flex h-full w-64 flex-col border-r bg-card">
+    <aside className="no-print flex h-full w-64 flex-col border-r bg-card">
       <div className="flex h-16 items-center border-b px-6">
         <span className="text-sm font-semibold leading-tight text-foreground">
-          COLMETGAS<br />
-          <span className="font-normal text-muted-foreground text-xs">INGENIERIA SAS</span>
+          COLMETGAS
+          <br />
+          <span className="text-xs font-normal text-muted-foreground">INGENIERIA SAS</span>
         </span>
       </div>
 
       <nav className="flex-1 overflow-y-auto p-3">
         <ul className="space-y-0.5">
-          {visibleItems.map(({ href, label, icon: Icon, exact }) => {
-            const active = exact ? pathname === href : pathname.startsWith(href)
+          {items.map(({ href, label, icon: Icon, exact }) => {
+            const baseHref = href.split('#')[0]
+            const active = exact ? pathname === baseHref : pathname.startsWith(baseHref)
             return (
               <li key={href}>
                 <Link
@@ -88,7 +89,7 @@ export function AdminSidebar({ role, displayName }: AdminSidebarProps) {
                     'flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors',
                     active
                       ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                      : 'text-muted-foreground hover:bg-muted hover:text-foreground',
                   )}
                 >
                   <Icon className="h-4 w-4 shrink-0" />
@@ -101,10 +102,10 @@ export function AdminSidebar({ role, displayName }: AdminSidebarProps) {
         </ul>
       </nav>
 
-      <div className="border-t p-3 space-y-1">
+      <div className="space-y-1 border-t p-3">
         {displayName && (
           <div className="px-3 py-1.5">
-            <p className="text-xs font-medium text-foreground truncate">{displayName}</p>
+            <p className="truncate text-xs font-medium text-foreground">{displayName}</p>
             <p className="text-xs text-muted-foreground">{roleLabel[role]}</p>
           </div>
         )}

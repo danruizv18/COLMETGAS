@@ -2,7 +2,6 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getProfile } from '@/lib/supabase/get-profile'
 import { AdminSidebar } from '@/components/admin/sidebar'
-import { enforcePasswordChange } from '@/lib/auth/password-gate'
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   // Check authentication first — if no session, send to login.
@@ -28,8 +27,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     )
   }
 
-  // Cliente con credenciales temporales: debe actualizar sus datos antes de continuar.
-  await enforcePasswordChange(profile.id)
+  if (profile.role === 'client') redirect('/portal')
 
   return (
     <div className="flex h-screen overflow-hidden">

@@ -1,5 +1,6 @@
 'use server'
 
+import { requireRole } from '@/lib/supabase/require-role'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { createServiceClient as createClient } from '@/lib/supabase/server'
@@ -9,6 +10,7 @@ const AssetSchema = z.object({
   tag: z.string().min(1, 'Tag requerido'),
   customer_id: z.string().uuid('Cliente requerido'),
   location_id: z.string().uuid().optional().or(z.literal('')),
+  assigned_technician_id: z.string().uuid().optional().or(z.literal('')),
   serial_number: z.string().optional(),
   install_date: z.string().optional(),
   capacity_value: z.string().optional(),
@@ -31,6 +33,7 @@ export async function createAsset(
   _prev: AssetFormState,
   formData: FormData
 ): Promise<AssetFormState> {
+  await requireRole()
   const raw = Object.fromEntries(formData)
   const parsed = AssetSchema.safeParse(raw)
 
@@ -38,11 +41,12 @@ export async function createAsset(
     return { errors: parsed.error.flatten().fieldErrors }
   }
 
-  const { capacity_value, location_id, ...rest } = parsed.data
+  const { capacity_value, location_id, assigned_technician_id, ...rest } = parsed.data
   const supabase = (await createClient()) as DB
   const { error } = await supabase.from('assets').insert({
     ...rest,
     location_id: location_id || null,
+    assigned_technician_id: assigned_technician_id || null,
     capacity_value: capacity_value ? parseFloat(capacity_value) : null,
   })
 
@@ -57,6 +61,7 @@ export async function updateAsset(
   _prev: AssetFormState,
   formData: FormData
 ): Promise<AssetFormState> {
+  await requireRole()
   const raw = Object.fromEntries(formData)
   const parsed = AssetSchema.safeParse(raw)
 
@@ -64,13 +69,14 @@ export async function updateAsset(
     return { errors: parsed.error.flatten().fieldErrors }
   }
 
-  const { capacity_value, location_id, ...rest } = parsed.data
+  const { capacity_value, location_id, assigned_technician_id, ...rest } = parsed.data
   const supabase = (await createClient()) as DB
   const { error } = await supabase
     .from('assets')
     .update({
       ...rest,
       location_id: location_id || null,
+      assigned_technician_id: assigned_technician_id || null,
       capacity_value: capacity_value ? parseFloat(capacity_value) : null,
     })
     .eq('id', id)

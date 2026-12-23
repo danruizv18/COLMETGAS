@@ -1,19 +1,13 @@
 import Link from 'next/link'
 import { createServiceClient as createClient } from '@/lib/supabase/server'
 import { Badge } from '@/components/ui/badge'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import { Plus, ChevronRight } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
 import { buttonVariants } from '@/components/ui/button'
-import type { WorkOrder, WoStatus, WoType } from '@/lib/database.types'
-
-type WoRow = WorkOrder & { customers: { name: string } | null }
+import {
+  WorkOrdersTableClient,
+  type WorkOrderListItem,
+} from '@/components/work-orders/work-orders-table-client'
+import type { WoStatus, WoType } from '@/lib/database.types'
 
 export const dynamic = 'force-dynamic'
 
@@ -31,17 +25,23 @@ const STATUS_LABELS: Record<WoStatus, string> = {
   cancelled: 'Cancelada',
 }
 
-const STATUS_VARIANT: Record<WoStatus, 'default' | 'secondary' | 'outline' | 'destructive'> = {
-  draft: 'outline',
-  in_progress: 'default',
-  completed: 'secondary',
-  cancelled: 'destructive',
+function buildWorkOrdersHref(params: {
+  customer_id?: string
+  status?: string
+  type?: string
+}) {
+  const qs = new URLSearchParams()
+  if (params.customer_id) qs.set('customer_id', params.customer_id)
+  if (params.status) qs.set('status', params.status)
+  if (params.type) qs.set('type', params.type)
+  const str = qs.toString()
+  return str ? `/admin/work-orders?${str}` : '/admin/work-orders'
 }
 
 export default async function WorkOrdersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; type?: string }>
+  searchParams: Promise<{ status?: string; type?: string; customer_id?: string }>
 }) {
   const filters = await searchParams
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -52,11 +52,21 @@ export default async function WorkOrdersPage({
     .select('*, customers(name)')
     .order('created_at', { ascending: false })
 
+  if (filters.customer_id) query = query.eq('customer_id', filters.customer_id)
   if (filters.status) query = query.eq('status', filters.status)
   if (filters.type) query = query.eq('wo_type', filters.type)
 
-  const { data: rawWOs } = await query
-  const workOrders = (rawWOs ?? []) as WoRow[]
+  const [{ data: rawWOs }, selectedCustomerRes] = await Promise.all([
+    query,
+    filters.customer_id
+      ? supabase.from('customers').select('id, name, tax_id').eq('id', filters.customer_id).single()
+      : Promise.resolve({ data: null }),
+  ])
+
+  const workOrders = (rawWOs ?? []) as WorkOrderListItem[]
+  const selectedCustomer = selectedCustomerRes?.data as
+    | { id: string; name: string; tax_id: string | null }
+    | null
 
   const statuses: WoStatus[] = ['draft', 'in_progress', 'completed', 'cancelled']
   const types: WoType[] = ['maintenance', 'installation', 'manufacture', 'fabrication']
@@ -66,7 +76,10 @@ export default async function WorkOrdersPage({
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Órdenes de Trabajo</h1>
-          <p className="text-sm text-muted-foreground">{workOrders.length} encontradas</p>
+          <p className="text-sm text-muted-foreground">
+            {workOrders.length} encontradas
+            {selectedCustomer ? ` para ${selectedCustomer.name}` : ''}
+          </p>
         </div>
         <Link href="/admin/work-orders/new" className={buttonVariants()}>
           <Plus className="mr-2 h-4 w-4" />
@@ -74,75 +87,52 @@ export default async function WorkOrdersPage({
         </Link>
       </div>
 
-      {/* Filters */}
+      {filters.customer_id && (
+        <div className="flex items-center justify-between rounded-lg border bg-muted/40 px-4 py-2.5 text-sm">
+          <div>
+            Filtrando órdenes del cliente:{' '}
+            <span className="font-semibold">{selectedCustomer?.name ?? 'Cliente seleccionado'}</span>
+            {selectedCustomer?.tax_id && (
+              <span className="ml-2 text-xs text-muted-foreground">(NIT {selectedCustomer.tax_id})</span>
+            )}
+          </div>
+          <Link
+            href={buildWorkOrdersHref({ status: filters.status, type: filters.type })}
+            className="inline-flex items-center gap-1 text-xs font-medium underline"
+          >
+            <X className="h-3.5 w-3.5" />
+            Quitar filtro de cliente
+          </Link>
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-2">
-        <Link href="/admin/work-orders">
+        <Link href={buildWorkOrdersHref({ customer_id: filters.customer_id })}>
           <Badge variant={!filters.status && !filters.type ? 'default' : 'outline'}>Todas</Badge>
         </Link>
         {statuses.map((s) => (
-          <Link key={s} href={`/admin/work-orders?status=${s}`}>
+          <Link
+            key={s}
+            href={buildWorkOrdersHref({ customer_id: filters.customer_id, status: s })}
+          >
             <Badge variant={filters.status === s ? 'default' : 'outline'}>{STATUS_LABELS[s]}</Badge>
           </Link>
         ))}
         <span className="text-muted-foreground text-sm self-center">|</span>
         {types.map((t) => (
-          <Link key={t} href={`/admin/work-orders?type=${t}`}>
+          <Link
+            key={t}
+            href={buildWorkOrdersHref({ customer_id: filters.customer_id, type: t })}
+          >
             <Badge variant={filters.type === t ? 'default' : 'outline'}>{WO_TYPE_LABELS[t]}</Badge>
           </Link>
         ))}
       </div>
 
-      <div className="rounded-lg border bg-card">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>N° OT</TableHead>
-              <TableHead>Cliente</TableHead>
-              <TableHead>Tipo</TableHead>
-              <TableHead>Estado</TableHead>
-              <TableHead>Inicio</TableHead>
-              <TableHead>Fin</TableHead>
-              <TableHead className="w-10" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {workOrders.map((wo) => (
-              <TableRow key={wo.id} className="group">
-                <TableCell className="font-mono text-sm font-medium">{wo.wo_number}</TableCell>
-                <TableCell className="text-sm">{wo.customers?.name ?? '—'}</TableCell>
-                <TableCell className="text-sm">{WO_TYPE_LABELS[wo.wo_type]}</TableCell>
-                <TableCell>
-                  <Badge variant={STATUS_VARIANT[wo.status]}>{STATUS_LABELS[wo.status]}</Badge>
-                </TableCell>
-                <TableCell className="text-sm">{wo.start_date ?? '—'}</TableCell>
-                <TableCell className="text-sm">{wo.end_date ?? '—'}</TableCell>
-                <TableCell>
-                  <Link
-                    href={`/admin/work-orders/${wo.id}`}
-                    className={buttonVariants({
-                      size: 'icon',
-                      variant: 'ghost',
-                      className: 'opacity-0 group-hover:opacity-100',
-                    })}
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </Link>
-                </TableCell>
-              </TableRow>
-            ))}
-            {!workOrders.length && (
-              <TableRow>
-                <TableCell colSpan={7} className="py-10 text-center text-muted-foreground">
-                  Sin órdenes de trabajo.{' '}
-                  <Link href="/admin/work-orders/new" className="underline">
-                    Crear una
-                  </Link>
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
+      <WorkOrdersTableClient
+        workOrders={workOrders}
+        emptyCustomerName={selectedCustomer?.name}
+      />
     </div>
   )
 }

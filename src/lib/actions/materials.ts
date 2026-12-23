@@ -1,5 +1,6 @@
 'use server'
 
+import { requireRole } from '@/lib/supabase/require-role'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { createServiceClient as createClient } from '@/lib/supabase/server'
@@ -8,7 +9,7 @@ import { assertCanConsume } from '@/lib/materials/stock'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DB = any
 
-// ─── Categories ──────────────────────────────────────────────────────────────
+const LOCKED_WO_STATUSES = new Set(['completed', 'cancelled'])
 
 const CategorySchema = z.object({
   name: z.string().min(1, 'Nombre requerido'),
@@ -23,6 +24,7 @@ export async function createCategory(
   _prev: CategoryFormState,
   formData: FormData
 ): Promise<CategoryFormState> {
+  await requireRole()
   const parsed = CategorySchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { errors: parsed.error.flatten().fieldErrors }
   const supabase = (await createClient()) as DB
@@ -31,8 +33,6 @@ export async function createCategory(
   revalidatePath('/admin/materials')
   return { message: 'ok' }
 }
-
-// ─── Materials ────────────────────────────────────────────────────────────────
 
 const MaterialSchema = z.object({
   category_id: z.string().uuid('Categoría requerida'),
@@ -50,6 +50,7 @@ export async function createMaterial(
   _prev: MaterialFormState,
   formData: FormData
 ): Promise<MaterialFormState> {
+  await requireRole()
   const parsed = MaterialSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { errors: parsed.error.flatten().fieldErrors }
   const supabase = (await createClient()) as DB
@@ -68,6 +69,7 @@ export async function updateMaterial(
   _prev: MaterialFormState,
   formData: FormData
 ): Promise<MaterialFormState> {
+  await requireRole()
   const parsed = MaterialSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { errors: parsed.error.flatten().fieldErrors }
   const supabase = (await createClient()) as DB
@@ -80,8 +82,6 @@ export async function updateMaterial(
   revalidatePath(`/admin/materials/${id}`)
   return { message: 'ok' }
 }
-
-// ─── Batches ──────────────────────────────────────────────────────────────────
 
 const BatchSchema = z.object({
   material_id: z.string().uuid('Material requerido'),
@@ -103,6 +103,7 @@ export async function createBatch(
   _prev: BatchFormState,
   formData: FormData
 ): Promise<BatchFormState> {
+  await requireRole()
   const parsed = BatchSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { errors: parsed.error.flatten().fieldErrors }
 
@@ -125,8 +126,6 @@ export async function createBatch(
   return { message: 'ok' }
 }
 
-// ─── Consumption ──────────────────────────────────────────────────────────────
-
 const ConsumptionSchema = z.object({
   batch_id: z.string().uuid('Lote requerido'),
   quantity_used: z.string().min(1, 'Cantidad requerida'),
@@ -143,6 +142,7 @@ export async function recordConsumption(
   _prev: ConsumptionFormState,
   formData: FormData
 ): Promise<ConsumptionFormState> {
+  await requireRole()
   const parsed = ConsumptionSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { errors: parsed.error.flatten().fieldErrors }
 
@@ -151,7 +151,18 @@ export async function recordConsumption(
 
   const supabase = (await createClient()) as DB
 
-  // App-level pre-check (DB trigger is the authoritative guard)
+  const { data: wo, error: woErr } = await supabase
+    .from('work_orders')
+    .select('status')
+    .eq('id', workOrderId)
+    .maybeSingle()
+
+  if (woErr) return { message: woErr.message }
+  if (!wo) return { message: 'Orden de trabajo no encontrada.' }
+  if (LOCKED_WO_STATUSES.has(wo.status)) {
+    return { message: 'La orden está finalizada o cancelada; no se pueden registrar consumos.' }
+  }
+
   const { data: batchStock } = await supabase
     .from('v_batch_stock')
     .select('available')
@@ -174,11 +185,9 @@ export async function recordConsumption(
   })
 
   if (error) {
-    // Surface the DB trigger's Spanish error message directly
     return { message: error.message }
   }
 
   revalidatePath(`/admin/work-orders/${workOrderId}`)
-  revalidatePath('/admin/traceability')
   return { message: 'ok' }
 }

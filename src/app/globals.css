@@ -128,3 +128,26 @@
     @apply font-sans;
   }
 }
+
+@media print {
+  @page {
+    size: letter portrait;
+    margin: 16mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+}

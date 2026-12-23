@@ -4,9 +4,10 @@ import { createAsset } from '@/lib/actions/assets'
 
 export default async function NewAssetPage() {
   const supabase = await createClient()
-  const [{ data: customers }, { data: locations }] = await Promise.all([
+  const [{ data: customers }, { data: locations }, { data: technicians }] = await Promise.all([
     supabase.from('customers').select('id, name').order('name'),
     supabase.from('locations').select('id, name, customer_id').order('name'),
+    supabase.from('profiles').select('id, full_name').eq('role', 'technician').order('full_name'),
   ])
 
   return (
@@ -19,6 +20,7 @@ export default async function NewAssetPage() {
         action={createAsset}
         customers={customers ?? []}
         locations={locations ?? []}
+        technicians={technicians ?? []}
         submitLabel="Crear Activo"
       />
     </div>

@@ -1,5 +1,7 @@
 'use server'
 
+import { requireRole } from '@/lib/supabase/require-role'
+
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -28,6 +30,7 @@ export async function createInspection(
   _prev: InspectionFormState,
   formData: FormData,
 ): Promise<InspectionFormState> {
+  await requireRole()
   const raw = Object.fromEntries(formData)
   const parsed = InspectionSchema.safeParse(raw)
 
