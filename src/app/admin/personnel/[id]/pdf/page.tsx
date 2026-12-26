@@ -49,21 +49,36 @@ export default async function PersonnelPdfPage({
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let debts: any[] = []
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let clearanceItems: any[] = []
+
   if (emp?.id) {
-    const { data: rawDebts } = await db
-      .from('employee_debts')
-      .select('*')
-      .eq('employee_id', emp.id)
-      .order('created_at', { ascending: false })
+    const [{ data: rawDebts }, { data: rawClearance }] = await Promise.all([
+      db
+        .from('employee_debts')
+        .select('*')
+        .eq('employee_id', emp.id)
+        .order('created_at', { ascending: false }),
+      db
+        .from('personnel_clearance_items')
+        .select('*')
+        .eq('personnel_id', emp.id)
+        .order('created_at', { ascending: true }),
+    ])
     debts = rawDebts ?? []
+    clearanceItems = rawClearance ?? []
   }
 
   const openDebts = debts.filter((d) => d.status === 'open')
+  const pendingClearance = clearanceItems.filter((c) => !c.cleared)
   const totalOpenDebt = openDebts.reduce(
     (acc, row) => acc + Number(row.amount_cop ?? 0),
     0,
   )
-  const isCleared = emp?.clearance_status === 'cleared' && openDebts.length === 0
+  const isCleared =
+    emp?.clearance_status === 'cleared' &&
+    openDebts.length === 0 &&
+    pendingClearance.length === 0
 
   const emittedAt = new Intl.DateTimeFormat('es-CO', {
     dateStyle: 'long',
@@ -165,8 +180,8 @@ export default async function PersonnelPdfPage({
                 <p>
                   <strong>Estado de paz y salvo:</strong>{' '}
                   {isCleared
-                    ? 'APROBADO — Sin obligaciones pendientes registradas.'
-                    : `NO APROBADO / EN REVISIÓN — Saldo pendiente: ${cop.format(totalOpenDebt)} (${openDebts.length} registro(s) abierto(s)).`}
+                    ? 'APROBADO — Sin obligaciones ni ítems pendientes.'
+                    : `NO APROBADO / EN REVISIÓN — ${pendingClearance.length} ítem(s) pendiente(s) · Saldo pendiente: ${cop.format(totalOpenDebt)} (${openDebts.length} deuda(s) abierta(s)).`}
                 </p>
                 {emp?.clearance_notes && (
                   <p className="mt-1.5">
@@ -174,6 +189,36 @@ export default async function PersonnelPdfPage({
                   </p>
                 )}
               </div>
+
+              {clearanceItems.length > 0 && (
+                <div className="space-y-2">
+                  <h2 className="text-xs font-bold tracking-wider text-zinc-700 uppercase">
+                    Checklist de paz y salvo ({clearanceItems.length})
+                  </h2>
+                  <table className="w-full border-collapse border border-zinc-300 text-xs">
+                    <thead>
+                      <tr className="bg-zinc-100 text-left">
+                        <th className="border border-zinc-300 px-3 py-2">Categoría</th>
+                        <th className="border border-zinc-300 px-3 py-2">Concepto</th>
+                        <th className="border border-zinc-300 px-3 py-2">Observaciones</th>
+                        <th className="border border-zinc-300 px-3 py-2">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {clearanceItems.map((item) => (
+                        <tr key={item.id}>
+                          <td className="border border-zinc-300 px-3 py-1.5">{item.category}</td>
+                          <td className="border border-zinc-300 px-3 py-1.5">{item.title}</td>
+                          <td className="border border-zinc-300 px-3 py-1.5">{item.notes || '—'}</td>
+                          <td className="border border-zinc-300 px-3 py-1.5">
+                            {item.cleared ? 'Aprobado' : 'Pendiente'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </>
           )}
 
@@ -212,6 +257,7 @@ export default async function PersonnelPdfPage({
                 {[emp?.neighborhood, emp?.city, emp?.department].filter(Boolean).join(', ') || '—'}
               </p>
               <p><strong>RH:</strong> {emp?.blood_type || '—'}</p>
+              <p><strong>Talla / dotación:</strong> {emp?.attire_size || '—'}</p>
               <p className="col-span-2">
                 <strong>Contacto de emergencia:</strong>{' '}
                 {[emp?.emergency_contact_name, emp?.emergency_contact_phone]
@@ -219,7 +265,7 @@ export default async function PersonnelPdfPage({
                   .join(' · ') || '—'}
               </p>
               <p className="col-span-2">
-                <strong>Observaciones / certificaciones / tallas:</strong> {emp?.bio_notes || '—'}
+                <strong>Observaciones / certificaciones:</strong> {emp?.bio_notes || '—'}
               </p>
             </div>
           )}

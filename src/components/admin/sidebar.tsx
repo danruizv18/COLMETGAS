@@ -12,9 +12,7 @@ import {
   Layers,
   ChevronRight,
   LogOut,
-  Route,
   ShieldCheck,
-  Wrench,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { signOut } from '@/lib/actions/auth'
@@ -34,31 +32,30 @@ const ADMIN_NAV: NavItem[] = [
   { href: '/admin/assets', label: 'Activos', icon: Package },
   { href: '/admin/work-orders', label: 'Órdenes de Trabajo', icon: ClipboardList },
   { href: '/admin/materials', label: 'Materiales', icon: Layers },
-  { href: '/admin/traceability', label: 'Trazabilidad', icon: Route },
   { href: '/admin/personnel', label: 'Personal', icon: HardHat },
   { href: '/admin/users', label: 'Usuarios y roles', icon: ShieldCheck },
 ]
 
-// El ingeniero entra por su propio portal y comparte los módulos operativos de /admin.
 const ENGINEER_NAV: NavItem[] = [
-  { href: '/engineer', label: 'Portal Ingeniería', icon: Wrench, exact: true },
+  { href: '/admin', label: 'Panel Principal', icon: LayoutDashboard, exact: true },
   { href: '/admin/calendar', label: 'Calendario', icon: CalendarDays },
   { href: '/admin/assets', label: 'Activos', icon: Package },
   { href: '/admin/work-orders', label: 'Órdenes de Trabajo', icon: ClipboardList },
   { href: '/admin/materials', label: 'Materiales', icon: Layers },
-  { href: '/admin/traceability', label: 'Trazabilidad', icon: Route },
   { href: '/admin/customers', label: 'Clientes', icon: Users },
   { href: '/admin/personnel', label: 'Personal', icon: HardHat },
 ]
 
 const STAFF_NAV: NavItem[] = [
   { href: '/staff', label: 'Mi Portal', icon: LayoutDashboard, exact: true },
+  { href: '/admin/calendar', label: 'Calendario', icon: CalendarDays },
   { href: '/staff#work-orders', label: 'Mis OTs', icon: ClipboardList },
   { href: '/staff#documents', label: 'Paz y Salvos', icon: HardHat },
 ]
 
 const PORTAL_NAV: NavItem[] = [
   { href: '/portal', label: 'Mis Órdenes', icon: ClipboardList, exact: true },
+  { href: '/admin/calendar', label: 'Calendario', icon: CalendarDays },
 ]
 
 const roleLabel: Record<UserRole, string> = {
@@ -142,3 +139,4 @@ export function AdminSidebar({ role, displayName }: AdminSidebarProps) {
     </aside>
   )
 }
+  

@@ -3,7 +3,7 @@
 import crypto from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { requireRole } from '@/lib/supabase/require-role'
-import { createServiceClient } from '@/lib/supabase/server'
+import { createClient, createServiceClient } from '@/lib/supabase/server'
 
 const BUCKET = 'work-order-docs'
 const MAX_ORDER_PDFS_PER_ORDER = 10
@@ -13,6 +13,25 @@ const LOCKED_WO_STATUSES = new Set(['completed', 'cancelled'])
 
 function sanitizeFileName(name: string) {
   return name.replace(/[^a-zA-Z0-9._-]/g, '_')
+}
+
+async function getAuthContext() {
+  const authClient = await createClient()
+  const {
+    data: { user },
+  } = await authClient.auth.getUser()
+
+  if (!user) return { userId: null, role: null }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const db = (await createServiceClient()) as any
+  const { data: profile } = await db
+    .from('profiles')
+    .select('role')
+    .eq('id', user.id)
+    .maybeSingle()
+
+  return { userId: user.id, role: (profile?.role as string | null) ?? null }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -75,7 +94,7 @@ export async function updateWorkOrderFinancials(
   workOrderId: string,
   input: { description: string; billedAmount: number },
 ) {
-  await requireRole('admin', 'engineer', 'technician')
+  await requireRole('admin', 'engineer')
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const db = (await createServiceClient()) as any
 
@@ -158,6 +177,7 @@ export async function updateWorkOrderScheduleAndTechs(
 
 export async function uploadWorkOrderPdfsBatch(workOrderId: string, formData: FormData) {
   await requireRole('admin', 'engineer', 'technician')
+  const { userId } = await getAuthContext()
 
   const rawFiles = formData
     .getAll('files')
@@ -179,6 +199,10 @@ export async function uploadWorkOrderPdfsBatch(workOrderId: string, formData: Fo
   }
 
   const notes = String(formData.get('notes') ?? '').trim()
+  const rawKind = String(formData.get('kind') ?? 'order_pdf')
+  const kind =
+    rawKind === 'photo_evidence' || rawKind === 'evidence_bundle' ? rawKind : 'order_pdf'
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const db = (await createServiceClient()) as any
 
@@ -210,6 +234,8 @@ export async function uploadWorkOrderPdfsBatch(workOrderId: string, formData: Fo
     file_name: string
     storage_path: string
     notes: string | null
+    uploaded_by: string | null
+    kind: string
   }> = []
   const uploadedPaths: string[] = []
 
@@ -234,6 +260,8 @@ export async function uploadWorkOrderPdfsBatch(workOrderId: string, formData: Fo
       file_name: file.name,
       storage_path: storagePath,
       notes: notes || null,
+      uploaded_by: userId,
+      kind,
     })
   }
 
@@ -247,6 +275,8 @@ export async function uploadWorkOrderPdfsBatch(workOrderId: string, formData: Fo
 
   revalidatePath('/admin/work-orders')
   revalidatePath(`/admin/work-orders/${workOrderId}`)
+  revalidatePath('/staff')
+  revalidatePath('/portal')
   return { ok: true }
 }
 
@@ -256,11 +286,25 @@ export async function deleteWorkOrderPdf(
   storagePath: string,
 ) {
   await requireRole('admin', 'engineer', 'technician')
+  const { userId, role } = await getAuthContext()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const db = (await createServiceClient()) as any
 
   const lockedError = await assertWorkOrderEditable(db, workOrderId)
   if (lockedError) return { error: lockedError }
+
+  const isPrivileged = role === 'admin' || role === 'engineer'
+  if (!isPrivileged) {
+    const { data: docRow } = await db
+      .from('work_order_pdfs')
+      .select('uploaded_by')
+      .eq('id', docId)
+      .maybeSingle()
+
+    if (!docRow || !userId || docRow.uploaded_by !== userId) {
+      return { error: 'Solo puedes eliminar las evidencias o PDFs que tú subiste.' }
+    }
+  }
 
   await db.storage.from(BUCKET).remove([storagePath])
   const { error } = await db.from('work_order_pdfs').delete().eq('id', docId)
@@ -270,11 +314,14 @@ export async function deleteWorkOrderPdf(
 
   revalidatePath('/admin/work-orders')
   revalidatePath(`/admin/work-orders/${workOrderId}`)
+  revalidatePath('/staff')
+  revalidatePath('/portal')
   return { ok: true }
 }
 
 export async function uploadWorkOrderPdf(workOrderId: string, formData: FormData) {
   await requireRole('admin', 'engineer', 'technician')
+  const { userId } = await getAuthContext()
   const file = formData.get('file') as File | null
 
   if (!file || file.size === 0) return { error: 'Selecciona un archivo PDF.' }
@@ -305,6 +352,8 @@ export async function uploadWorkOrderPdf(workOrderId: string, formData: FormData
     file_name: file.name,
     storage_path: storagePath,
     notes: null,
+    uploaded_by: userId,
+    kind: 'order_pdf',
   })
 
   if (insertError) {
@@ -316,11 +365,14 @@ export async function uploadWorkOrderPdf(workOrderId: string, formData: FormData
 
   revalidatePath('/admin/work-orders')
   revalidatePath(`/admin/work-orders/${workOrderId}`)
+  revalidatePath('/staff')
+  revalidatePath('/portal')
   return { ok: true }
 }
 
 export async function uploadMaterialReceiptsBatch(workOrderId: string, formData: FormData) {
   await requireRole('admin', 'engineer', 'technician')
+  const { userId } = await getAuthContext()
 
   const rawFiles = formData
     .getAll('files')
@@ -380,6 +432,7 @@ export async function uploadMaterialReceiptsBatch(workOrderId: string, formData:
     storage_path: string
     amount: number
     notes: string | null
+    uploaded_by: string | null
   }> = []
 
   const uploadedPaths: string[] = []
@@ -406,6 +459,7 @@ export async function uploadMaterialReceiptsBatch(workOrderId: string, formData:
       storage_path: storagePath,
       amount: perFileAmount,
       notes: notes || null,
+      uploaded_by: userId,
     })
   }
 
@@ -424,6 +478,7 @@ export async function uploadMaterialReceiptsBatch(workOrderId: string, formData:
 
 export async function uploadMaterialReceiptPdf(workOrderId: string, formData: FormData) {
   await requireRole('admin', 'engineer', 'technician')
+  const { userId } = await getAuthContext()
   const file = formData.get('file') as File | null
   const amount = Number(formData.get('amount') ?? 0)
   const notes = String(formData.get('notes') ?? '').trim()
@@ -469,6 +524,7 @@ export async function uploadMaterialReceiptPdf(workOrderId: string, formData: Fo
     storage_path: storagePath,
     amount: Number.isFinite(amount) ? amount : 0,
     notes: notes || null,
+    uploaded_by: userId,
   })
 
   if (insertError) return { error: insertError.message }
@@ -481,7 +537,7 @@ export async function uploadMaterialReceiptPdf(workOrderId: string, formData: Fo
 }
 
 export async function deleteMaterialReceipt(receiptId: string, workOrderId: string, storagePath: string) {
-  await requireRole('admin', 'engineer', 'technician')
+  await requireRole('admin', 'engineer')
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const db = (await createServiceClient()) as any
 

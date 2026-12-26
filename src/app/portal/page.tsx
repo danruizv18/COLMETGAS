@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { ExternalLink, FileText, Package, ClipboardList } from 'lucide-react'
+import { CalendarDays, ExternalLink, FileText, Package, ClipboardList } from 'lucide-react'
 import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { getProfile } from '@/lib/supabase/get-profile'
 import { signOut } from '@/lib/actions/auth'
@@ -30,6 +30,13 @@ type OrderPdfDoc = {
   storage_path: string
   notes: string | null
   signedUrl: string | null
+}
+
+type MaterialRow = {
+  work_order_id: string
+  quantity: number | null
+  unit: string | null
+  material_name: string
 }
 
 type CustomerRow = {
@@ -80,11 +87,9 @@ export default async function PortalPage({
 
   const profile = await getProfile()
   if (!profile) redirect('/login')
-  if (profile.role === 'engineer') redirect('/engineer')
-  if (profile.role === 'admin') redirect('/admin')
+  if (profile.role === 'engineer' || profile.role === 'admin') redirect('/admin')
   if (profile.role === 'technician') redirect('/staff')
 
-  // Frontera de seguridad: siempre desde el perfil autenticado, nunca desde searchParams.
   const customerId = profile.customer_id?.trim() || null
 
   if (!customerId) {
@@ -114,7 +119,7 @@ export default async function PortalPage({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const db = (await createServiceClient()) as any
 
-  const [customerRes, ordersRes, assetsRes] = await Promise.all([
+  const [customerRes, ordersRes, assetsRes, staffRosterRes] = await Promise.all([
     db.from('customers').select('id, name, tax_id').eq('id', customerId).maybeSingle(),
     db
       .from('work_orders')
@@ -128,6 +133,10 @@ export default async function PortalPage({
       .select('id, tag, serial_number')
       .eq('customer_id', customerId)
       .order('tag'),
+    db
+      .from('employee_records')
+      .select('position_title, employment_status, profiles(full_name)')
+      .eq('employment_status', 'active'),
   ])
 
   const customer = (customerRes.data ?? null) as CustomerRow | null
@@ -136,14 +145,21 @@ export default async function PortalPage({
   const allowedOrderIds = allOrders.map((o) => o.id)
 
   const pdfsByOrder = new Map<string, OrderPdfDoc[]>()
+  const materialsByOrder = new Map<string, MaterialRow[]>()
   let pdfsError = false
 
   if (allowedOrderIds.length > 0) {
-    const { data: rawPdfs, error } = await db
-      .from('work_order_pdfs')
-      .select('id, work_order_id, file_name, storage_path, notes')
-      .in('work_order_id', allowedOrderIds)
-      .order('created_at', { ascending: false })
+    const [{ data: rawPdfs, error }, { data: rawMaterials }] = await Promise.all([
+      db
+        .from('work_order_pdfs')
+        .select('id, work_order_id, file_name, storage_path, notes')
+        .in('work_order_id', allowedOrderIds)
+        .order('created_at', { ascending: false }),
+      db
+        .from('work_order_materials')
+        .select('work_order_id, quantity, material_batches(unit, materials(name))')
+        .in('work_order_id', allowedOrderIds),
+    ])
 
     if (error) {
       pdfsError = true
@@ -169,6 +185,19 @@ export default async function PortalPage({
         current.push(doc)
         pdfsByOrder.set(doc.work_order_id, current)
       }
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    for (const m of (rawMaterials ?? []) as any[]) {
+      const row: MaterialRow = {
+        work_order_id: m.work_order_id,
+        quantity: m.quantity ?? null,
+        unit: m.material_batches?.unit ?? null,
+        material_name: m.material_batches?.materials?.name ?? 'Material',
+      }
+      const list = materialsByOrder.get(m.work_order_id) ?? []
+      list.push(row)
+      materialsByOrder.set(m.work_order_id, list)
     }
   }
 
@@ -196,6 +225,8 @@ export default async function PortalPage({
 
   const inProgressCount = allOrders.filter((o) => o.status === 'in_progress').length
   const completedCount = allOrders.filter((o) => o.status === 'completed').length
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const staffRoster = (staffRosterRes.data ?? []) as any[]
 
   return (
     <main className="mx-auto max-w-4xl space-y-6 p-6 text-sm">
@@ -209,11 +240,17 @@ export default async function PortalPage({
             {customer?.tax_id ? ` · NIT ${customer.tax_id}` : ''}
           </p>
         </div>
-        <form action={signOut}>
-          <button type="submit" className="underline">
-            Cerrar sesión
-          </button>
-        </form>
+        <div className="flex items-center gap-4">
+          <Link href="/admin/calendar" className="inline-flex items-center gap-1 text-xs underline">
+            <CalendarDays className="h-3.5 w-3.5" />
+            Calendario
+          </Link>
+          <form action={signOut}>
+            <button type="submit" className="underline">
+              Cerrar sesión
+            </button>
+          </form>
+        </div>
       </header>
 
       {(ordersRes.error || assetsRes.error || pdfsError) && (
@@ -269,17 +306,10 @@ export default async function PortalPage({
           </div>
         </div>
 
-        {filteredOrders.length === 0 && (
-          <Card>
-            <CardContent className="py-8 text-center text-muted-foreground">
-              Todavía no hay órdenes de trabajo en este estado.
-            </CardContent>
-          </Card>
-        )}
-
         <div className="space-y-3">
           {filteredOrders.map((o) => {
             const docs = pdfsByOrder.get(o.id) ?? []
+            const mats = materialsByOrder.get(o.id) ?? []
             return (
               <Card key={o.id}>
                 <CardHeader className="pb-2">
@@ -309,10 +339,25 @@ export default async function PortalPage({
 
                   {o.notes && <p className="whitespace-pre-line text-sm">{o.notes}</p>}
 
+                  {mats.length > 0 && (
+                    <div className="space-y-1 border-t pt-2.5 text-xs">
+                      <p className="font-medium text-muted-foreground">
+                        Materiales utilizados (sin precios)
+                      </p>
+                      <ul className="list-disc pl-4">
+                        {mats.map((m, idx) => (
+                          <li key={`${o.id}-mat-${idx}`}>
+                            {m.material_name} — {m.quantity ?? 0} {m.unit ?? ''}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
                   {docs.length > 0 && (
                     <div className="space-y-1.5 border-t pt-2.5">
                       <p className="text-xs font-medium text-muted-foreground">
-                        Documentos de la orden ({docs.length})
+                        Documentos y evidencias ({docs.length})
                       </p>
                       <div className="flex flex-wrap gap-2">
                         {docs.map((doc) =>
@@ -349,19 +394,17 @@ export default async function PortalPage({
 
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="text-base">Mis equipos ({assets.length})</CardTitle>
+          <CardTitle className="text-base">Equipo técnico (ficha técnica)</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-1.5">
-          {assets.map((a) => (
-            <div key={a.id} className="flex items-center justify-between border-b py-1.5 text-sm">
-              <span className="font-mono font-medium">{a.tag}</span>
-              <span className="text-xs text-muted-foreground">
-                {a.serial_number ? `Serie ${a.serial_number}` : 'Sin serie'}
-              </span>
+        <CardContent className="grid gap-2 sm:grid-cols-2">
+          {staffRoster.map((person, idx) => (
+            <div key={idx} className="rounded-md border px-3 py-2 text-xs">
+              <p className="font-medium">{person.profiles?.full_name || 'Integrante COLMETGAS'}</p>
+              <p className="text-muted-foreground">{person.position_title || 'Técnico operativo'}</p>
             </div>
           ))}
-          {!assets.length && (
-            <p className="text-muted-foreground">No hay equipos registrados para tu cuenta.</p>
+          {!staffRoster.length && (
+            <p className="text-muted-foreground">Sin fichas técnicas publicadas.</p>
           )}
         </CardContent>
       </Card>

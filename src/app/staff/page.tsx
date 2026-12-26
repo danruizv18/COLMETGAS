@@ -1,9 +1,11 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { FileText, ExternalLink } from 'lucide-react'
+import { CalendarDays, ExternalLink, FileText } from 'lucide-react'
 import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { getProfile } from '@/lib/supabase/get-profile'
 import { signOut } from '@/lib/actions/auth'
+import { isAdminOrEngineer } from '@/lib/auth/roles'
+import { StaffProfileForm } from '@/components/staff/staff-profile-form'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 
@@ -23,12 +25,6 @@ const CLEARANCE_LABELS: Record<string, string> = {
   cleared: 'Paz y salvo aprobado',
   blocked: 'Bloqueado por pendiente/deuda',
 }
-
-const cop = new Intl.NumberFormat('es-CO', {
-  style: 'currency',
-  currency: 'COP',
-  maximumFractionDigits: 0,
-})
 
 export default async function StaffPortalPage() {
   const supabase = await createClient()
@@ -52,7 +48,7 @@ export default async function StaffPortalPage() {
     db
       .from('employee_records')
       .select(
-        'id, document_number, position_title, hire_date, employment_status, phone, clearance_status, pending_debt_cop, clearance_notes',
+        'id, document_number, position_title, hire_date, employment_status, phone, attire_size, emergency_contact_name, emergency_contact_phone, clearance_status, clearance_notes',
       )
       .eq('profile_id', profile.id)
       .maybeSingle(),
@@ -64,19 +60,21 @@ export default async function StaffPortalPage() {
       .eq('technician_id', profile.id),
   ])
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const assigned = (rawAssigned ?? []).filter((row: any) => row.work_orders !== null)
 
-  let openDebts: any[] = []
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let clearanceItems: any[] = []
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let documents: any[] = []
 
   if (emp?.id) {
-    const [{ data: rawDebts }, { data: rawDocs }] = await Promise.all([
+    const [{ data: rawItems }, { data: rawDocs }] = await Promise.all([
       db
-        .from('employee_debts')
-        .select('id, category, description, amount_cop, status, created_at')
-        .eq('employee_id', emp.id)
-        .eq('status', 'open')
-        .order('created_at', { ascending: false }),
+        .from('personnel_clearance_items')
+        .select('id, category, title, notes, cleared')
+        .eq('personnel_id', emp.id)
+        .order('created_at', { ascending: true }),
       db
         .from('employee_documents')
         .select('id, doc_type, title, file_name, storage_path, issued_date, notes')
@@ -84,8 +82,9 @@ export default async function StaffPortalPage() {
         .order('created_at', { ascending: false }),
     ])
 
-    openDebts = rawDebts ?? []
+    clearanceItems = rawItems ?? []
     documents = await Promise.all(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (rawDocs ?? []).map(async (doc: any) => {
         const { data: signed } = await db.storage
           .from('work-order-docs')
@@ -97,6 +96,7 @@ export default async function StaffPortalPage() {
 
   const text = (s: string) => s.replaceAll('_', ' ')
   const clearance = emp?.clearance_status ?? 'pending'
+  const pendingItems = clearanceItems.filter((i) => !i.cleared)
 
   return (
     <main className="mx-auto max-w-4xl space-y-6 p-6 text-sm">
@@ -109,12 +109,11 @@ export default async function StaffPortalPage() {
           </p>
         </div>
         <div className="flex items-center gap-4">
-          {profile.role === 'engineer' && (
-            <Link href="/engineer" className="text-xs underline">
-              Mando Total
-            </Link>
-          )}
-          {profile.role === 'admin' && (
+          <Link href="/admin/calendar" className="inline-flex items-center gap-1 text-xs underline">
+            <CalendarDays className="h-3.5 w-3.5" />
+            Calendario
+          </Link>
+          {isAdminOrEngineer(profile.role) && (
             <Link href="/admin" className="text-xs underline">
               Panel Admin
             </Link>
@@ -139,10 +138,8 @@ export default async function StaffPortalPage() {
         </Card>
         <Card>
           <CardContent className="pt-4">
-            <p className="text-xs text-muted-foreground">Pendientes / Deudas abiertas</p>
-            <p className="font-mono font-semibold text-destructive">
-              {cop.format(Number(emp?.pending_debt_cop ?? 0))}
-            </p>
+            <p className="text-xs text-muted-foreground">Ítems pendientes de paz y salvo</p>
+            <p className="font-mono text-lg font-semibold">{pendingItems.length}</p>
           </CardContent>
         </Card>
         <Card>
@@ -155,28 +152,23 @@ export default async function StaffPortalPage() {
 
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="text-base">
-            Conceptos pendientes reportados por la empresa ({openDebts.length})
-          </CardTitle>
+          <CardTitle className="text-base">Ficha técnica del personal</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-2">
-          {openDebts.map((d) => (
-            <div
-              key={d.id}
-              className="flex items-center justify-between rounded-md border px-3 py-2"
-            >
-              <div>
-                <p className="font-medium">{d.description}</p>
-                <p className="text-xs text-muted-foreground capitalize">{d.category}</p>
-              </div>
-              <span className="font-mono font-semibold">
-                {cop.format(Number(d.amount_cop || 0))}
-              </span>
-            </div>
-          ))}
-          {!openDebts.length && (
-            <p className="py-2 text-muted-foreground">No tienes deudas ni pendientes abiertos.</p>
-          )}
+        <CardContent className="space-y-4">
+          <div className="grid gap-2 rounded-md border bg-muted/30 p-3 text-xs sm:grid-cols-3">
+            <p><span className="text-muted-foreground">Cargo:</span> {emp?.position_title ?? '—'}</p>
+            <p><span className="text-muted-foreground">Estado laboral:</span> {emp?.employment_status ?? '—'}</p>
+            <p><span className="text-muted-foreground">Ingreso:</span> {emp?.hire_date ?? '—'}</p>
+          </div>
+
+          <StaffProfileForm
+            initialValues={{
+              phone: emp?.phone,
+              attire_size: emp?.attire_size,
+              emergency_contact_name: emp?.emergency_contact_name,
+              emergency_contact_phone: emp?.emergency_contact_phone,
+            }}
+          />
         </CardContent>
       </Card>
 
@@ -232,6 +224,7 @@ export default async function StaffPortalPage() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
+          {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
           {assigned.map((row: any) => {
             const wo = row.work_orders
             return (

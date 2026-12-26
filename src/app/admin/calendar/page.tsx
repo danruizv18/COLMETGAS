@@ -1,5 +1,7 @@
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
+import { getProfile } from '@/lib/supabase/get-profile'
+import { isAdminOrEngineer } from '@/lib/auth/roles'
 import { saveEvent, toggleNeedItem, deleteEvent, type NeedItem } from './actions'
 
 const box = 'w-full rounded-md border bg-card px-2 py-1.5 text-sm'
@@ -25,6 +27,11 @@ export default async function CalendarPage({
   searchParams: Promise<{ d?: string; edit?: string }>
 }) {
   const sp = await searchParams
+  const profile = await getProfile()
+  const canManage = isAdminOrEngineer(profile?.role)
+  const isClient = profile?.role === 'client'
+  const customerId = profile?.customer_id ?? null
+
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date())
   const day = /^\d{4}-\d{2}-\d{2}$/.test(sp.d ?? '') ? sp.d! : today
   const [y, m] = day.split('-').map(Number)
@@ -38,14 +45,22 @@ export default async function CalendarPage({
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const db = (await createClient()) as any
+
+  let eventsQuery = db
+    .from('calendar_events')
+    .select('*, customers:client_id(name)')
+    .gte('start_at', rangeStart)
+    .lte('start_at', rangeEnd)
+    .order('start_at', { ascending: true })
+
+  if (isClient) {
+    eventsQuery = eventsQuery.eq('visible_to_client', true)
+    if (customerId) eventsQuery = eventsQuery.eq('client_id', customerId)
+  }
+
   const [monthRes, customersRes, ordersRes] = await Promise.all([
-    db
-      .from('calendar_events')
-      .select('*, customers:client_id(name)')
-      .gte('start_at', rangeStart)
-      .lte('start_at', rangeEnd)
-      .order('start_at', { ascending: true }),
-    db.from('customers').select('id, name').order('name'),
+    eventsQuery,
+    canManage ? db.from('customers').select('id, name').order('name') : Promise.resolve({ data: [] }),
     db.from('work_orders').select('id, wo_number, start_date').gte('start_date', first).lte('start_date', last),
   ])
 
@@ -63,7 +78,7 @@ export default async function CalendarPage({
     items: (Array.isArray(e.required_items) ? e.required_items : []) as NeedItem[],
   }))
 
-  const editing = events.find((e) => e.id === sp.edit)
+  const editing = canManage ? events.find((e) => e.id === sp.edit) : undefined
   const editingNeedsText =
     editing?.items
       ?.map((i: NeedItem) => `${i.checked ? '[x]' : '[ ]'} ${i.label}`)
@@ -76,7 +91,7 @@ export default async function CalendarPage({
   const dayEvents = events.filter((e) => e.event_date === day)
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[1fr_20rem]">
+    <div className={canManage ? 'grid gap-6 xl:grid-cols-[1fr_20rem]' : 'space-y-4'}>
       <section className="space-y-3">
         <div className="flex items-center justify-between text-sm">
           <h1 className="text-xl font-semibold first-letter:uppercase">{title}</h1>
@@ -112,13 +127,14 @@ export default async function CalendarPage({
                       {e.title}
                     </div>
                   ))}
-                {(ordersRes.data ?? [])
-                  .filter((o: any) => o.start_date === date)
-                  .map((o: any) => (
-                    <div key={o.id} className="truncate text-muted-foreground">
-                      OT {o.wo_number}
-                    </div>
-                  ))}
+                {!isClient &&
+                  (ordersRes.data ?? [])
+                    .filter((o: any) => o.start_date === date)
+                    .map((o: any) => (
+                      <div key={o.id} className="truncate text-muted-foreground">
+                        OT {o.wo_number}
+                      </div>
+                    ))}
               </Link>
             )
           })}
@@ -126,14 +142,14 @@ export default async function CalendarPage({
 
         <h2 className="font-semibold">Agenda del {day}</h2>
         {dayEvents.length === 0 && (
-          <p className="text-sm text-muted-foreground">Nada programado. Agréguelo con el formulario.</p>
+          <p className="text-sm text-muted-foreground">Nada programado para este día.</p>
         )}
         {dayEvents.map((e) => (
           <article key={e.id} className="space-y-2 rounded-md border bg-card p-3 text-sm">
             <p className="font-medium">
               {e.event_time} {e.title}
             </p>
-            {e.customers?.name && <p>Cliente: {e.customers.name}</p>}
+            {!isClient && e.customers?.name && <p>Cliente: {e.customers.name}</p>}
             {e.location && <p className="text-muted-foreground">Ubicación: {e.location}</p>}
 
             {e.items.length > 0 && (
@@ -142,12 +158,19 @@ export default async function CalendarPage({
                 <ul className="space-y-1">
                   {e.items.map((item: NeedItem, idx: number) => (
                     <li key={item.id ?? `${e.id}-${idx}`}>
-                      <form action={toggleNeedItem.bind(null, e.id, item.id)}>
-                        <button type="submit" className="flex items-center gap-2 text-left hover:underline">
+                      {canManage ? (
+                        <form action={toggleNeedItem.bind(null, e.id, item.id)}>
+                          <button type="submit" className="flex items-center gap-2 text-left hover:underline">
+                            <span>{item.checked ? '☑' : '☐'}</span>
+                            <span className={item.checked ? 'line-through opacity-60' : ''}>{item.label}</span>
+                          </button>
+                        </form>
+                      ) : (
+                        <span className="flex items-center gap-2">
                           <span>{item.checked ? '☑' : '☐'}</span>
                           <span className={item.checked ? 'line-through opacity-60' : ''}>{item.label}</span>
-                        </button>
-                      </form>
+                        </span>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -156,58 +179,64 @@ export default async function CalendarPage({
 
             {e.description && <p className="whitespace-pre-line text-muted-foreground">{e.description}</p>}
 
-            <div className="flex gap-4 underline">
-              <Link href={`/admin/calendar?d=${day}&edit=${e.id}`}>Editar</Link>
-              <details>
-                <summary>Eliminar</summary>
-                <form action={deleteEvent.bind(null, e.id)}>
-                  <button className="text-destructive">Confirmar</button>
-                </form>
-              </details>
-            </div>
+            {canManage && (
+              <div className="flex gap-4 underline">
+                <Link href={`/admin/calendar?d=${day}&edit=${e.id}`}>Editar</Link>
+                <details>
+                  <summary>Eliminar</summary>
+                  <form action={deleteEvent.bind(null, e.id)}>
+                    <button className="text-destructive">Confirmar</button>
+                  </form>
+                </details>
+              </div>
+            )}
           </article>
         ))}
       </section>
 
-      <aside className="space-y-6">
-        <form key={editing?.id ?? day} action={saveEvent} className="space-y-2">
-          <h2 className="font-semibold">{editing ? 'Editar evento' : 'Nuevo evento'}</h2>
-          <input type="hidden" name="id" value={editing?.id ?? ''} />
-          <input name="title" required placeholder="Título" aria-label="Título" defaultValue={editing?.title ?? ''} className={box} />
-          <input name="event_date" type="date" required aria-label="Fecha" defaultValue={editing?.event_date ?? day} className={box} />
-          <input name="event_time" type="time" aria-label="Hora" defaultValue={editing?.event_time ?? '08:00'} className={box} />
-          <select name="customer_id" aria-label="Cliente" defaultValue={editing?.customer_id ?? ''} className={box}>
-            <option value="">Sin cliente</option>
-            {(customersRes.data ?? []).map((c: any) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <input name="location" placeholder="Ubicación / dirección" aria-label="Ubicación" defaultValue={editing?.location ?? ''} className={box} />
-          <textarea
-            name="needs"
-            rows={3}
-            placeholder="Materiales o necesidades (uno por línea)"
-            aria-label="Materiales o necesidades"
-            defaultValue={editingNeedsText}
-            className={box}
-          />
-          <textarea
-            name="description"
-            rows={2}
-            placeholder="Descripción o notas"
-            aria-label="Descripción o notas"
-            defaultValue={editing?.description ?? ''}
-            className={box}
-          />
-          <label className="flex items-center gap-2 text-xs">
-            <input type="checkbox" name="visible_to_client" defaultChecked={editing?.visible_to_client ?? true} />
-            Visible para el cliente
-          </label>
-          <button className="w-full rounded-md bg-primary py-2 text-sm text-primary-foreground">Guardar evento</button>
-        </form>
-      </aside>
+      {canManage && (
+        <aside className="space-y-6">
+          <form key={editing?.id ?? day} action={saveEvent} className="space-y-2">
+            <h2 className="font-semibold">{editing ? 'Editar evento' : 'Nuevo evento'}</h2>
+            <input type="hidden" name="id" value={editing?.id ?? ''} />
+            <input name="title" required placeholder="Título" aria-label="Título" defaultValue={editing?.title ?? ''} className={box} />
+            <input name="event_date" type="date" required aria-label="Fecha" defaultValue={editing?.event_date ?? day} className={box} />
+            <input name="event_time" type="time" aria-label="Hora" defaultValue={editing?.event_time ?? '08:00'} className={box} />
+            <select name="customer_id" aria-label="Cliente" defaultValue={editing?.customer_id ?? ''} className={box}>
+              <option value="">Sin cliente</option>
+              {(customersRes.data ?? []).map((c: any) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <input name="location" placeholder="Ubicación / dirección" aria-label="Ubicación" defaultValue={editing?.location ?? ''} className={box} />
+            <textarea
+              name="needs"
+              rows={3}
+              placeholder="Materiales o necesidades (uno por línea)"
+              aria-label="Materiales o necesidades"
+              defaultValue={editingNeedsText}
+              className={box}
+            />
+            <textarea
+              name="description"
+              rows={2}
+              placeholder="Descripción o notas"
+              aria-label="Descripción o notas"
+              defaultValue={editing?.description ?? ''}
+              className={box}
+            />
+            <label className="flex items-center gap-2 text-xs">
+              <input type="checkbox" name="visible_to_client" defaultChecked={editing?.visible_to_client ?? true} />
+              Visible para el cliente
+            </label>
+            <button type="submit" className="w-full rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground">
+              {editing ? 'Guardar cambios' : 'Crear evento'}
+            </button>
+          </form>
+        </aside>
+      )}
     </div>
   )
 }
