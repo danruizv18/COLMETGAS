@@ -1,6 +1,7 @@
 'use server'
 
 import { requireRole } from '@/lib/supabase/require-role'
+import { getProfile } from '@/lib/supabase/get-profile'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { createServiceClient as createClient } from '@/lib/supabase/server'
@@ -180,6 +181,7 @@ export async function recordConsumption(
   const { error } = await supabase.from('material_consumption').insert({
     batch_id: parsed.data.batch_id,
     work_order_id: workOrderId,
+    recorded_by: (await getProfile())?.id ?? null,
     quantity_used: qty,
     used_date: parsed.data.used_date,
   })

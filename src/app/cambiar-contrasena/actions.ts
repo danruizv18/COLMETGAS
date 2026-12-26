@@ -3,6 +3,7 @@
 import { redirect } from 'next/navigation'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
+import { homeFor } from '@/lib/auth/roles'
 
 const ChangePasswordSchema = z
   .object({
@@ -49,5 +50,11 @@ export async function updateOwnPassword(
     return { error: error.message }
   }
 
-  redirect('/portal')
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('role')
+    .eq('id', user.id)
+    .maybeSingle()
+
+  redirect(homeFor(profile?.role))
 }

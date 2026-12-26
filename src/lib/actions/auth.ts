@@ -2,22 +2,34 @@
 
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { CHANGE_PASSWORD_PATH, homeFor } from '@/lib/auth/roles'
 
 export async function signIn(
   _prev: { error: string } | null,
   formData: FormData,
 ): Promise<{ error: string } | null> {
-  const email = (formData.get('email') as string).trim()
-  const password = formData.get('password') as string
+  const email = String(formData.get('email') ?? '').trim().toLowerCase()
+  const password = String(formData.get('password') ?? '')
 
   const supabase = await createClient()
-  const { error } = await supabase.auth.signInWithPassword({ email, password })
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password })
 
-  if (error) {
+  if (error || !data.user) {
     return { error: 'Credenciales incorrectas. Verifique su correo y contraseña.' }
   }
 
-  redirect('/admin')
+  // Contraseña temporal → obligatorio cambiarla antes de entrar a cualquier portal.
+  if (data.user.user_metadata?.must_change_password === true) {
+    redirect(CHANGE_PASSWORD_PATH)
+  }
+
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('role')
+    .eq('id', data.user.id)
+    .maybeSingle()
+
+  redirect(homeFor(profile?.role))
 }
 
 export async function signOut(): Promise<void> {

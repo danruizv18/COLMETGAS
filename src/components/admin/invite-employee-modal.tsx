@@ -42,7 +42,7 @@ export function InviteEmployeeModal() {
       }
       setMessage({
         type: 'ok',
-        text: 'Empleado registrado como Técnico y correo de invitación enviado.',
+        text: 'Empleado registrado. Se envió un correo de bienvenida con su usuario y contraseña temporal.',
       })
       setOpen(false)
     })
@@ -99,6 +99,9 @@ export function InviteEmployeeModal() {
                 </Field>
                 <Field label="Correo electrónico *">
                   <Input name="email" type="email" placeholder="correo@empresa.com" required />
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Debe ser un correo real: es su usuario y allí recibe la bienvenida con una contraseña temporal que deberá cambiar al primer ingreso.
+                  </p>
                 </Field>
                 <Field label="Cargo laboral *">
                   <Input name="position_title" placeholder="Ej. Técnico soldador" required />
@@ -142,7 +145,7 @@ export function InviteEmployeeModal() {
                     Cancelar
                   </Button>
                   <Button type="submit" disabled={isPending}>
-                    {isPending ? 'Enviando...' : 'Registrar e invitar'}
+                    {isPending ? 'Registrando y enviando correo…' : 'Registrar y dar la bienvenida'}
                   </Button>
                 </div>
 

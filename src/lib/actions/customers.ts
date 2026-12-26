@@ -42,39 +42,17 @@ function generateTempPassword(): string {
   return `Colm#${raw.slice(0, 10)}1A`
 }
 
-async function syncClientRow(db: DB, customer: CustomerRecord) {
-  const { error } = await db
-    .from('clients')
-    .upsert(
-      {
-        id: customer.id,
-        name: customer.name,
-        email: customer.contact_email,
-        phone: customer.contact_phone,
-        city: customer.city,
-        department: customer.department,
-        notes: customer.notes ?? '',
-      },
-      { onConflict: 'id' },
-    )
-
-  return error ? `No se pudo sincronizar el cliente en clients: ${error.message}` : undefined
-}
-
 async function saveClientAccess(
   db: DB,
   customer: CustomerRecord,
   tempPassword: string,
 ) {
-  const syncError = await syncClientRow(db, customer)
-  if (syncError) return syncError
-
   const normalizedEmail = customer.contact_email.trim().toLowerCase()
 
   const { data: existingByClient } = await db
     .from('profiles')
     .select('id')
-    .eq('client_id', customer.id)
+    .eq('customer_id', customer.id)
     .eq('role', 'client')
     .limit(1)
 
@@ -116,7 +94,7 @@ async function saveClientAccess(
   const metadata = {
     full_name: customer.contact_name,
     role: 'client',
-    client_id: customer.id,
+    customer_id: customer.id,
     must_change_password: true,
   }
 
@@ -151,7 +129,7 @@ async function saveClientAccess(
         email: customer.contact_email,
         full_name: customer.contact_name,
         role: 'client',
-        client_id: customer.id,
+        customer_id: customer.id,
       },
       { onConflict: 'id' },
     )
@@ -208,7 +186,7 @@ export async function createCustomer(
   _prev: CustomerFormState,
   formData: FormData,
 ): Promise<CustomerFormState> {
-  await requireRole('admin', 'engineer', 'technician')
+  await requireRole('admin', 'engineer')
   const raw = Object.fromEntries(formData)
   const parsed = CustomerSchema.safeParse(raw)
 
@@ -243,39 +221,24 @@ export async function createCustomer(
     .limit(1)
     .maybeSingle()
 
-  let customerRow!: CustomerRecord
-
   if (existingCustomer?.id) {
-    const { data: updated, error: updateError } = await supabase
-      .from('customers')
-      .update(payload)
-      .eq('id', existingCustomer.id)
-      .select('id, name, contact_name, contact_email, contact_phone, city, department, notes')
-      .single()
-
-    if (updateError) {
-      return { message: updateError.message }
-    }
-    customerRow = updated
-  } else {
-    const { data: created, error } = await supabase
-      .from('customers')
-      .insert(payload)
-      .select('id, name, contact_name, contact_email, contact_phone, city, department, notes')
-      .single()
-
-    if (error) {
-      return { message: error.message }
-    }
-    customerRow = created
+    return { errors: { tax_id: ['Ya existe un cliente con ese NIT.'] } }
   }
+
+  const { data: created, error } = await supabase
+    .from('customers')
+    .insert(payload)
+    .select('id, name, contact_name, contact_email, contact_phone, city, department, notes')
+    .single()
+
+  if (error) {
+    return { message: error.message }
+  }
+  const customerRow: CustomerRecord = created
 
   const failed = await saveClientAccess(supabase, customerRow, tempPassword)
   if (failed) {
-    if (!existingCustomer?.id) {
-      await supabase.from('clients').delete().eq('id', customerRow.id)
-      await supabase.from('customers').delete().eq('id', customerRow.id)
-    }
+    await supabase.from('customers').delete().eq('id', customerRow.id)
     return { message: failed }
   }
 
@@ -303,7 +266,7 @@ export async function updateCustomer(
   _prev: CustomerFormState,
   formData: FormData,
 ): Promise<CustomerFormState> {
-  await requireRole('admin', 'engineer', 'technician')
+  await requireRole('admin', 'engineer')
   const raw = Object.fromEntries(formData)
   const parsed = CustomerSchema.safeParse(raw)
 
@@ -336,23 +299,15 @@ export async function updateCustomer(
     return { message: error.message }
   }
 
-  const syncError = await syncClientRow(supabase, {
-    id,
-    ...data,
-    notes: cleanNotes,
-  })
-  if (syncError) return { message: syncError }
-
   revalidatePath('/admin/customers')
   revalidatePath(`/admin/customers/${id}`)
   return { message: 'ok' }
 }
 
 export async function deleteCustomer(id: string) {
-  await requireRole('admin', 'engineer', 'technician')
+  await requireRole('admin', 'engineer')
   const supabase = (await createClient()) as DB
   await supabase.from('customers').delete().eq('id', id)
-  await supabase.from('clients').delete().eq('id', id)
   revalidatePath('/admin/customers')
 }
  

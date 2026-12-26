@@ -1,15 +1,12 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { CHANGE_PASSWORD_PATH, ZONE_ROLES, homeFor } from '@/lib/auth/roles'
 
-const ROLE_HOME: Record<string, string> = {
-  engineer: '/engineer',
-  admin: '/admin',
-  technician: '/staff',
-  client: '/portal',
-}
+// El proxy refresca la sesión de Supabase y hace el enrutamiento por rol (capa de UX).
+// La frontera de seguridad real son: requireRole() en cada acción y las políticas RLS.
 
 export async function proxy(request: NextRequest) {
-  let supabaseResponse = NextResponse.next({ request })
+  let response = NextResponse.next({ request })
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -21,70 +18,63 @@ export async function proxy(request: NextRequest) {
         },
         setAll(cookiesToSet) {
           cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
-          supabaseResponse = NextResponse.next({ request })
+          response = NextResponse.next({ request })
           cookiesToSet.forEach(({ name, value, options }) =>
-            supabaseResponse.cookies.set(name, value, options),
+            response.cookies.set(name, value, options),
           )
         },
       },
     },
   )
 
+  // getUser() valida el token contra Supabase (getSession() no lo hace).
   const {
     data: { user },
   } = await supabase.auth.getUser()
 
   const { pathname } = request.nextUrl
-  const isProtected =
-    pathname.startsWith('/admin') ||
-    pathname.startsWith('/engineer') ||
-    pathname.startsWith('/staff') ||
-    pathname.startsWith('/portal')
+  const zone = Object.keys(ZONE_ROLES).find((z) => pathname === z || pathname.startsWith(z + '/'))
 
-  if (!user && isProtected) {
-    const loginUrl = new URL('/login', request.url)
-    loginUrl.searchParams.set('redirectTo', pathname)
-    return NextResponse.redirect(loginUrl)
+  // Sin sesión: las zonas privadas y el cambio de contraseña exigen login.
+  if (!user) {
+    if (zone || pathname === CHANGE_PASSWORD_PATH) {
+      const loginUrl = new URL('/login', request.url)
+      if (zone) loginUrl.searchParams.set('redirectTo', pathname)
+      return NextResponse.redirect(loginUrl)
+    }
+    return response
   }
 
-  if (!user) return supabaseResponse
+  // Contraseña temporal: nadie avanza hasta cambiarla.
+  const mustChange = user.user_metadata?.must_change_password === true
+  if (mustChange && pathname !== CHANGE_PASSWORD_PATH) {
+    return NextResponse.redirect(new URL(CHANGE_PASSWORD_PATH, request.url))
+  }
 
   const { data: profile } = await supabase
     .from('profiles')
     .select('role')
     .eq('id', user.id)
-    .single()
+    .maybeSingle()
 
   const role = profile?.role ?? 'client'
-  const home = ROLE_HOME[role] ?? '/portal'
+  const home = homeFor(role)
 
-  if (pathname === '/login') {
+  if (pathname === '/login' || pathname === '/') {
     return NextResponse.redirect(new URL(home, request.url))
   }
 
-  // engineer tiene mando total sobre rutas internas; admin entra a /admin y /engineer;
-  // technician solo a /staff; client solo a /portal.
-  if (pathname.startsWith('/admin') && !['admin', 'engineer'].includes(role)) {
+  if (!mustChange && pathname === CHANGE_PASSWORD_PATH) {
     return NextResponse.redirect(new URL(home, request.url))
   }
 
-  if (pathname.startsWith('/engineer') && !['admin', 'engineer'].includes(role)) {
+  if (zone && !ZONE_ROLES[zone].includes(role)) {
     return NextResponse.redirect(new URL(home, request.url))
   }
 
-  if (pathname.startsWith('/staff') && !['admin', 'engineer', 'technician'].includes(role)) {
-    return NextResponse.redirect(new URL(home, request.url))
-  }
-
-  if (pathname.startsWith('/portal') && role !== 'client') {
-    return NextResponse.redirect(new URL(home, request.url))
-  }
-
-  return supabaseResponse
+  return response
 }
 
 export const config = {
-  matcher: [
-    '/((?!_next/static|_next/image|favicon\\.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
-  ],
+  matcher: ['/((?!_next/static|_next/image|favicon\\.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)'],
 }

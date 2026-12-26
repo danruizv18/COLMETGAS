@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getProfile } from '@/lib/supabase/get-profile'
 import { AdminSidebar } from '@/components/admin/sidebar'
+import { ZONE_ROLES, homeFor } from '@/lib/auth/roles'
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   // Check authentication first — if no session, send to login.
@@ -27,7 +28,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     )
   }
 
-  if (profile.role === 'client') redirect('/portal')
+  // Solo administrador e ingeniero entran aquí; cada rol vuelve a su propio portal.
+  if (!ZONE_ROLES['/admin'].includes(profile.role)) redirect(homeFor(profile.role))
 
   return (
     <div className="flex h-screen overflow-hidden">

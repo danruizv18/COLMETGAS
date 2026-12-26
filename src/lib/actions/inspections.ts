@@ -11,7 +11,7 @@ const InspectionSchema = z.object({
   asset_id: z.string().uuid('Activo requerido'),
   inspection_date: z.string().min(1, 'Fecha requerida'),
   inspection_type: z.enum(['visual', 'ultrasound', 'hydrostatic', 'full_maintenance']),
-  technician_id: z.string().uuid().optional().or(z.literal('')),
+  inspector_id: z.string().uuid().optional().or(z.literal('')),
   result: z.enum(['pass', 'fail', 'conditional']),
   next_due_date: z.string().optional(),
   certificate_number: z.string().optional(),
@@ -30,7 +30,7 @@ export async function createInspection(
   _prev: InspectionFormState,
   formData: FormData,
 ): Promise<InspectionFormState> {
-  await requireRole()
+  await requireRole('admin', 'engineer', 'technician')
   const raw = Object.fromEntries(formData)
   const parsed = InspectionSchema.safeParse(raw)
 
@@ -38,14 +38,14 @@ export async function createInspection(
     return { errors: parsed.error.flatten().fieldErrors }
   }
 
-  const { technician_id, next_due_date, ...rest } = parsed.data
+  const { inspector_id, next_due_date, ...rest } = parsed.data
   const supabase = (await createServiceClient()) as DB
 
   const { data: inspection, error } = await supabase
     .from('asset_inspections')
     .insert({
       ...rest,
-      technician_id: technician_id || null,
+      inspector_id: inspector_id || null,
       next_due_date: next_due_date || null,
     })
     .select('id')

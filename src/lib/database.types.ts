@@ -525,6 +525,8 @@ export interface Database {
         Row: {
           id: string
           full_name: string | null
+          email: string | null
+          phone: string | null
           role: UserRole
           customer_id: string | null
           created_at: string
@@ -533,6 +535,8 @@ export interface Database {
         Insert: {
           id: string
           full_name?: string | null
+          email?: string | null
+          phone?: string | null
           role?: UserRole
           customer_id?: string | null
           created_at?: string
@@ -541,6 +545,8 @@ export interface Database {
         Update: {
           id?: string
           full_name?: string | null
+          email?: string | null
+          phone?: string | null
           role?: UserRole
           customer_id?: string | null
           updated_at?: string

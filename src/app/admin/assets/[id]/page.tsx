@@ -11,7 +11,10 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Pencil, ClipboardList } from 'lucide-react'
+import { Pencil, ClipboardList, Plus, Wrench } from 'lucide-react'
+import { getProfile } from '@/lib/supabase/get-profile'
+import { createInspection } from '@/lib/actions/inspections'
+import { InspectionForm } from '@/components/assets/inspection-form'
 import { buttonVariants } from '@/components/ui/button'
 import type { Asset, AssetInspection, AssetType, AssetStatus, InspectionResult } from '@/lib/database.types'
 
@@ -21,7 +24,8 @@ type AssetWithRelations = Asset & {
 }
 
 type InspectionWithTechnician = AssetInspection & {
-  personnel: { full_name: string } | null
+  inspector: { full_name: string | null } | null
+  personnel: { full_name: string } | null // histórico (tabla antigua)
 }
 
 export const dynamic = 'force-dynamic'
@@ -73,9 +77,24 @@ export default async function AssetDetailPage({
 
   const { data: rawInspections } = await supabase
     .from('asset_inspections')
-    .select('*, personnel(full_name)')
+    .select('*, inspector:profiles!inspector_id(full_name), personnel(full_name)')
     .eq('asset_id', id)
     .order('inspection_date', { ascending: false })
+
+  const [{ data: staff }, { data: rawOrders }, profile] = await Promise.all([
+    supabase
+      .from('profiles')
+      .select('id, full_name')
+      .in('role', ['technician', 'engineer', 'admin'])
+      .order('full_name'),
+    supabase
+      .from('work_orders')
+      .select('id, wo_number, wo_type, status, start_date')
+      .eq('asset_id', id)
+      .order('created_at', { ascending: false }),
+    getProfile(),
+  ])
+  const orders = (rawOrders ?? []) as { id: string; wo_number: string; wo_type: string; status: string; start_date: string | null }[]
 
   if (!rawAsset) notFound()
 
@@ -164,6 +183,41 @@ export default async function AssetDetailPage({
 
       <Card>
         <CardHeader className="flex flex-row items-center gap-2 pb-3">
+          <Plus className="h-4 w-4 text-muted-foreground" />
+          <CardTitle className="text-base">Registrar inspección</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <InspectionForm
+            assetId={id}
+            inspectors={staff ?? []}
+            defaultInspectorId={profile?.id}
+            action={createInspection}
+          />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="flex flex-row items-center gap-2 pb-3">
+          <Wrench className="h-4 w-4 text-muted-foreground" />
+          <CardTitle className="text-base">Órdenes de trabajo del activo ({orders.length})</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-1 text-sm">
+          {orders.map((o) => (
+            <Link
+              key={o.id}
+              href={`/admin/work-orders/${o.id}`}
+              className="flex items-center justify-between border-b py-1.5 hover:underline"
+            >
+              <span className="font-mono">{o.wo_number}</span>
+              <span className="text-muted-foreground">{o.status.replaceAll('_', ' ')}</span>
+            </Link>
+          ))}
+          {!orders.length && <p className="py-2 text-muted-foreground">Este activo aún no tiene órdenes de trabajo.</p>}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="flex flex-row items-center gap-2 pb-3">
           <ClipboardList className="h-4 w-4 text-muted-foreground" />
           <CardTitle className="text-base">
             Historial de Inspecciones ({inspections?.length ?? 0})
@@ -184,7 +238,7 @@ export default async function AssetDetailPage({
             <TableBody>
               {inspections?.map((insp) => {
                 const isOverdue = insp.next_due_date && insp.next_due_date < today
-                const technician = insp.personnel
+                const technician = insp.inspector ?? insp.personnel
 
                 return (
                   <TableRow key={insp.id}>

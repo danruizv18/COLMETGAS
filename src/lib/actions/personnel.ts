@@ -4,9 +4,15 @@ import crypto from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { createServiceClient } from '@/lib/supabase/server'
 import { requireRole } from '@/lib/supabase/require-role'
+import { sendEmail } from '@/lib/notifications/gmail'
 
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024
 const ALLOWED_AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+
+function generateTempPassword(): string {
+  // Cumple la política de Supabase (mayúscula, minúscula, número y símbolo).
+  return `Colm#${crypto.randomBytes(9).toString('base64url').slice(0, 10)}1a`
+}
 
 function sanitizeFileName(name: string) {
   return name.replace(/[^a-zA-Z0-9._-]/g, '_')
@@ -102,40 +108,58 @@ export async function inviteEmployeeAction(formData: FormData) {
     }
   }
 
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    return { error: 'Escribe un correo electrónico válido: allí llegará la bienvenida y será su usuario.' }
+  }
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const db = (await createServiceClient()) as any
 
-  const siteUrl =
-    process.env.NEXT_PUBLIC_SITE_URL ||
-    process.env.NEXT_PUBLIC_APP_URL ||
-    'http://localhost:3000'
+  // Duplicados: la cédula y el correo identifican a una sola persona.
+  const { data: dupDoc } = await db
+    .from('employee_records')
+    .select('id')
+    .eq('document_number', documentNumber)
+    .maybeSingle()
+  if (dupDoc) return { error: 'Ya existe una persona registrada con esa cédula.' }
 
-  const { data: inviteData, error: inviteError } = await db.auth.admin.inviteUserByEmail(email, {
-    data: {
-      full_name: fullName,
-      role: 'technician',
-      must_change_password: true,
-    },
-    redirectTo: `${siteUrl}/cambiar-contrasena`,
+  const { data: dupEmail } = await db
+    .from('profiles')
+    .select('id')
+    .ilike('email', email)
+    .maybeSingle()
+  if (dupEmail) return { error: 'Ya existe un usuario con ese correo.' }
+
+  const siteUrl =
+    process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'
+  const tempPassword = generateTempPassword()
+
+  // El correo es el usuario; la contraseña es temporal y debe cambiarse en el primer ingreso.
+  const { data: created, error: createError } = await db.auth.admin.createUser({
+    email,
+    password: tempPassword,
+    email_confirm: true,
+    user_metadata: { full_name: fullName, role: 'technician', must_change_password: true },
   })
 
-  if (inviteError || !inviteData?.user?.id) {
-    return { error: inviteError?.message ?? 'No se pudo enviar la invitación al correo.' }
+  if (createError || !created?.user?.id) {
+    return { error: createError?.message ?? 'No se pudo crear el usuario.' }
   }
 
-  const userId = inviteData.user.id
+  const userId = created.user.id
+
+  // Si algo falla de aquí en adelante se elimina el usuario (cascada: perfil y ficha) para no dejar datos a medias.
+  const rollback = async () => {
+    await db.auth.admin.deleteUser(userId)
+  }
 
   const { error: profileError } = await db.from('profiles').upsert(
-    {
-      id: userId,
-      full_name: fullName,
-      role: 'technician',
-    },
+    { id: userId, full_name: fullName, email, phone, role: 'technician' },
     { onConflict: 'id' },
   )
-
   if (profileError) {
-    return { error: `Usuario invitado, pero falló profiles: ${profileError.message}` }
+    await rollback()
+    return { error: `No se pudo crear el perfil: ${profileError.message}` }
   }
 
   const { error: empError } = await db.from('employee_records').upsert(
@@ -159,9 +183,41 @@ export async function inviteEmployeeAction(formData: FormData) {
     },
     { onConflict: 'profile_id' },
   )
-
   if (empError) {
-    return { error: `Perfil creado, pero falló employee_records: ${empError.message}` }
+    await rollback()
+    return { error: `No se pudo guardar la ficha del empleado: ${empError.message}` }
+  }
+
+  // Correo de bienvenida: si no se puede entregar, se deshace el alta (el correo debe ser real).
+  try {
+    await sendEmail({
+      to: email,
+      subject: '¡Bienvenido(a) a COLMETGAS INGENIERÍA SAS!',
+      body: [
+        `Hola ${fullName},`,
+        '',
+        `Es un gusto darte la bienvenida a COLMETGAS INGENIERÍA SAS. Te vinculamos como ${positionTitle}.`,
+        'Desde hoy haces parte de nuestro equipo y tienes acceso al portal del personal, donde',
+        'podrás consultar tus órdenes de trabajo asignadas y tus documentos.',
+        '',
+        'TUS DATOS DE ACCESO',
+        `  Enlace:              ${siteUrl}/login`,
+        `  Usuario (correo):    ${email}`,
+        `  Contraseña temporal: ${tempPassword}`,
+        '',
+        'IMPORTANTE: al ingresar por primera vez el sistema te pedirá crear una contraseña nueva',
+        'y personal antes de continuar. No compartas esta contraseña temporal.',
+        '',
+        'Bienvenido(a) al equipo.',
+        'COLMETGAS INGENIERÍA SAS',
+      ].join('\n'),
+    })
+  } catch (mailErr) {
+    await rollback()
+    const detail = mailErr instanceof Error ? mailErr.message : 'error desconocido'
+    return {
+      error: `No se pudo enviar el correo de bienvenida a ${email} (${detail}). Verifica que el correo exista y vuelve a intentarlo; el empleado NO fue creado.`,
+    }
   }
 
   revalidatePath('/admin/personnel')

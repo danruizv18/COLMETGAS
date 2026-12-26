@@ -1,81 +1,62 @@
-import { createServiceClient as createClient } from '@/lib/supabase/server'
+import Link from 'next/link'
+import { Package, AlertTriangle, Clock, Users, ClipboardList, HardHat } from 'lucide-react'
+import { requireRole } from '@/lib/supabase/require-role'
+import { getOperationalStats } from '@/lib/dashboard/stats'
+import { StatCard } from '@/components/admin/stat-card'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Package, AlertTriangle, Clock } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
 
-async function getStats() {
-  const supabase = await createClient()
-  const today = new Date().toISOString().split('T')[0]
-  const in30Days = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
-
-  const [totalAssetsRes, dueSoonRes, overdueRes] = await Promise.all([
-    supabase.from('assets').select('id', { count: 'exact', head: true }).neq('status', 'decommissioned'),
-    supabase
-      .from('asset_inspections')
-      .select('id', { count: 'exact', head: true })
-      .gte('next_due_date', today)
-      .lte('next_due_date', in30Days),
-    supabase
-      .from('asset_inspections')
-      .select('id', { count: 'exact', head: true })
-      .lt('next_due_date', today),
-  ])
-
-  return {
-    totalAssets: totalAssetsRes.count ?? 0,
-    dueSoon: dueSoonRes.count ?? 0,
-    overdue: overdueRes.count ?? 0,
-  }
+const WO_LABEL: Record<string, string> = {
+  draft: 'Borrador',
+  in_progress: 'En ejecución',
+  completed: 'Completadas',
+  cancelled: 'Canceladas',
 }
 
 export default async function AdminDashboard() {
-  const { totalAssets, dueSoon, overdue } = await getStats()
+  await requireRole('admin', 'engineer')
+  const s = await getOperationalStats()
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Dashboard</h1>
-        <p className="text-muted-foreground text-sm">Resumen de operaciones COLMETGAS</p>
+        <h1 className="text-2xl font-bold tracking-tight">Panel de administración</h1>
+        <p className="text-sm text-muted-foreground">Resumen de la empresa: clientes, activos, órdenes y personal.</p>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <StatCard title="Clientes" value={s.customers} icon={Users} href="/admin/customers" />
+        <StatCard title="Activos en servicio" value={s.totalAssets} hint={`${s.neverInspected} sin ninguna inspección`} icon={Package} href="/admin/assets" />
+        <StatCard title="Personal activo" value={s.activeEmployees} hint={`${s.pendingClearance} retirados sin paz y salvo`} icon={HardHat} href="/admin/personnel" />
+        <StatCard title="Inspecciones vencidas" value={s.overdue.length} hint="Requieren atención inmediata" icon={AlertTriangle} tone="danger" href="/admin/assets" />
+        <StatCard title="Inspecciones en 30 días" value={s.dueSoon.length} hint="Próximas a vencer" icon={Clock} tone="warn" href="/admin/calendar" />
+        <StatCard title="Órdenes en ejecución" value={s.activeOrders.length} hint={`${s.orders.length} órdenes en total`} icon={ClipboardList} href="/admin/work-orders" />
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Activos Activos
-            </CardTitle>
-            <Package className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <p className="text-3xl font-bold">{totalAssets}</p>
-            <p className="text-xs text-muted-foreground mt-1">Excluye dados de baja</p>
+          <CardHeader><CardTitle className="text-base">Órdenes por estado</CardTitle></CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            {Object.entries(WO_LABEL).map(([k, label]) => (
+              <div key={k} className="flex justify-between border-b py-1.5">
+                <span>{label}</span>
+                <span className="font-medium">{s.woByStatus[k] ?? 0}</span>
+              </div>
+            ))}
           </CardContent>
         </Card>
 
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Inspecciones en 30 días
-            </CardTitle>
-            <Clock className="h-4 w-4 text-amber-500" />
-          </CardHeader>
-          <CardContent>
-            <p className="text-3xl font-bold text-amber-600">{dueSoon}</p>
-            <p className="text-xs text-muted-foreground mt-1">Próximas a vencer</p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Inspecciones Vencidas
-            </CardTitle>
-            <AlertTriangle className="h-4 w-4 text-destructive" />
-          </CardHeader>
-          <CardContent>
-            <p className="text-3xl font-bold text-destructive">{overdue}</p>
-            <p className="text-xs text-muted-foreground mt-1">Requieren atención inmediata</p>
+          <CardHeader><CardTitle className="text-base">Órdenes recientes</CardTitle></CardHeader>
+          <CardContent className="space-y-1 text-sm">
+            {s.orders.slice(0, 6).map((o) => (
+              <Link key={o.id} href={`/admin/work-orders/${o.id}`} className="flex justify-between border-b py-1.5 hover:underline">
+                <span><span className="font-mono">{o.wo_number}</span> <span className="text-muted-foreground">· {o.customers?.name ?? '—'}</span></span>
+                <span className="text-muted-foreground">{WO_LABEL[o.status] ?? o.status}</span>
+              </Link>
+            ))}
+            {!s.orders.length && <p className="py-2 text-muted-foreground">Aún no hay órdenes de trabajo.</p>}
           </CardContent>
         </Card>
       </div>

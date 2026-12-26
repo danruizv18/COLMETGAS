@@ -12,6 +12,9 @@ import {
   Layers,
   ChevronRight,
   LogOut,
+  Route,
+  ShieldCheck,
+  Wrench,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { signOut } from '@/lib/actions/auth'
@@ -25,12 +28,26 @@ type NavItem = {
 }
 
 const ADMIN_NAV: NavItem[] = [
-  { href: '/admin', label: 'Dashboard Admin', icon: LayoutDashboard, exact: true },
+  { href: '/admin', label: 'Panel Admin', icon: LayoutDashboard, exact: true },
   { href: '/admin/calendar', label: 'Calendario', icon: CalendarDays },
   { href: '/admin/customers', label: 'Clientes', icon: Users },
   { href: '/admin/assets', label: 'Activos', icon: Package },
   { href: '/admin/work-orders', label: 'Órdenes de Trabajo', icon: ClipboardList },
   { href: '/admin/materials', label: 'Materiales', icon: Layers },
+  { href: '/admin/traceability', label: 'Trazabilidad', icon: Route },
+  { href: '/admin/personnel', label: 'Personal', icon: HardHat },
+  { href: '/admin/users', label: 'Usuarios y roles', icon: ShieldCheck },
+]
+
+// El ingeniero entra por su propio portal y comparte los módulos operativos de /admin.
+const ENGINEER_NAV: NavItem[] = [
+  { href: '/engineer', label: 'Portal Ingeniería', icon: Wrench, exact: true },
+  { href: '/admin/calendar', label: 'Calendario', icon: CalendarDays },
+  { href: '/admin/assets', label: 'Activos', icon: Package },
+  { href: '/admin/work-orders', label: 'Órdenes de Trabajo', icon: ClipboardList },
+  { href: '/admin/materials', label: 'Materiales', icon: Layers },
+  { href: '/admin/traceability', label: 'Trazabilidad', icon: Route },
+  { href: '/admin/customers', label: 'Clientes', icon: Users },
   { href: '/admin/personnel', label: 'Personal', icon: HardHat },
 ]
 
@@ -45,8 +62,8 @@ const PORTAL_NAV: NavItem[] = [
 ]
 
 const roleLabel: Record<UserRole, string> = {
-  engineer: 'Admin / Ingeniería',
-  admin: 'Empresa · Admin',
+  engineer: 'Ingeniero',
+  admin: 'Administrador',
   technician: 'Técnico / Personal',
   client: 'Cliente',
 }
@@ -64,7 +81,9 @@ export function AdminSidebar({ role, displayName }: AdminSidebarProps) {
       ? STAFF_NAV
       : role === 'client'
         ? PORTAL_NAV
-        : ADMIN_NAV
+        : role === 'engineer'
+          ? ENGINEER_NAV
+          : ADMIN_NAV
 
   return (
     <aside className="no-print flex h-full w-64 flex-col border-r bg-card">
